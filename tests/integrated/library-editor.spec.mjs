@@ -34,3 +34,28 @@ test("a missing search badge cannot turn an existing source into an empty editor
   await expect(submit).toBeEnabled();
   await expect(toggle).toHaveText("Revise source text");
 });
+
+test("saving one source preserves the other editor and the order selections", async ({page}) => {
+  await page.goto("/#references?instrument=thermo-orion-star-a211&q=Measure%20the%20pH%20of%20water");
+  const cards = page.locator(".source-card");
+  const first = cards.nth(0);
+  const second = cards.nth(1);
+  await first.locator(".source-text summary").click();
+  await second.locator(".source-text summary").click();
+  await first.getByLabel("Source text", {exact: true}).fill("New shared source passage.");
+  const pending = second.getByLabel("Source text", {exact: true});
+  await pending.fill("Still editing this second source.");
+  const selection = second.getByRole("checkbox");
+  await selection.check();
+  const draft = page.getByLabel("Ask the worker for a source-grounded draft");
+  await draft.check();
+
+  await first.getByRole("button", {name: "Save to library"}).click();
+  await expect(page.getByText("Source text saved.", {exact: true})).toBeVisible();
+  await expect(first.getByText("Text in library", {exact: true})).toBeVisible();
+  await expect(first.locator(".source-text summary")).toHaveText("Revise source text");
+  await expect(pending).toBeVisible();
+  await expect(pending).toHaveValue("Still editing this second source.");
+  await expect(selection).toBeChecked();
+  await expect(draft).toBeChecked();
+});

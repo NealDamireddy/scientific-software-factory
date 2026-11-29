@@ -544,6 +544,8 @@ def resolve(store, actor, data):
                 brief = briefing.build("procedure", skills, objective, labels)
                 entries = _library_entries(store, lab.id, brief, objective,
                                            {doc.id for doc in (*lab.documents, *root.documents)})
+                if entries and not store.include_optional_write():
+                    entries = []
                 if worker_draft:
                     order = procedure_drafts.create(store, child, actor)
                     texts.pin(store, order.id, entries)

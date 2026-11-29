@@ -164,10 +164,20 @@ def test_append_builds_on_shared_text_without_hiding_it(store):
     mine = library.append(store, "Ben", "Lab note.", source_id=CARY, lab_id="lab-a")
     assert mine["scope"] == "lab:lab-a" and mine["kind"] == shared["kind"] and mine["title"] == shared["title"]
     assert library.get(store, mine["id"])["text"] == "Full manual text.\n\nLab note."
-    other = library.append(store, "Ben", "Full manual", source_id=CARY, lab_id="lab-b")
-    assert other["id"] == shared["id"]
-    assert library.visible(store, "lab-b")[CARY]["id"] == shared["id"]
-    assert count(store, "library_entries") == 2
+
+
+def test_answer_already_in_shared_edition_retains_it_for_the_lab(store):
+    shared = library.add(store, "Ana", "Full manual text.", source_id=CARY)
+    mine = library.append(store, "Ben", "Full manual", source_id=CARY, lab_id="lab-b")
+    assert (mine["scope"], mine["revision"], mine["digest"]) == ("lab:lab-b", 1, shared["digest"])
+    assert count(store, "library_texts") == 1
+
+    replacement = library.add(store, "Ana", "Replacement edition.", source_id=CARY)
+    assert library.visible(store, "lab-b")[CARY] == mine
+    assert library.get(store, mine["id"])["text"] == "Full manual text."
+    assert library.visible(store, "lab-c")[CARY] == replacement
+    assert library.append(store, "Ben", "Full manual", source_id=CARY, lab_id="lab-b") == mine
+    assert count(store, "library_entries") == 3
 
 
 def test_append_rejects_a_combined_text_over_the_limit(store):

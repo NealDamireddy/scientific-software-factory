@@ -256,6 +256,15 @@ def _record_data(record: Lab | Experiment) -> dict:
 
 class Store:
     storage_errors = (sqlite3.Error,)
+    omit_optional_writes = False
+    attempted_optional_write = False
+
+    def include_optional_write(self) -> bool:
+        """Register an optional write that a capacity-limited snapshot may omit on replay."""
+        if self.omit_optional_writes:
+            return False
+        self.attempted_optional_write = True
+        return True
 
     def __init__(self, path: str | os.PathLike):
         self._after_commit: list[Callable[[], None]] = []

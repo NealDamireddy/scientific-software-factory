@@ -5,6 +5,7 @@ from functools import partial
 import json
 import os
 from pathlib import Path
+import sqlite3
 from urllib.parse import quote, urlsplit
 
 from starlette.applications import Starlette
@@ -17,7 +18,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from . import analysis_context, analysis_requests, first_draft, investigations, research_experiments, procedure_demo, procedure_drafts, source_drafter, workers
-from . import b12_service, experiment_catalog, honey_service, library, reference_orders, references, tabular_service
+from . import b12_service, briefing, experiment_catalog, honey_service, library, reference_orders, references, tabular_service
 from .artifacts import render_artifact
 from .context import ContextError, experiment_from_dict, lab_from_dict, unique_fields
 from .hosted_auth import Access, PUBLIC_REVIEWER, SESSION_COOKIE, SESSION_SECONDS
@@ -160,6 +161,11 @@ def _details(store, id, submission=None, before_event=None):
         if order.kind == "procedure" and (draft := procedure_drafts.info(store, id)):
             page["draft"] = {**draft, "automatic": bool(store.connection.execute(
                 "SELECT 1 FROM automatic_procedures WHERE work_order_id=?", (id,)).fetchone())}
+            if not page["draft"]["automatic"] and not draft["demo"]:
+                sources = brief or (briefing.load(store, id) or {}).get("reference_library") or {}
+                page["draft"]["suggested_sources"] = [
+                    {key: source[key] for key in ("id", "title", "locator")} for source in sources.get("findings", [])
+                ]
             lab, experiment = orders.pinned_context(id)
         reports = {}
         if tabular_service.is_order(order) and before_event is None:
@@ -548,7 +554,7 @@ async def reference_search(request):
     ids = [finding["id"] for finding in result["findings"]]
     try:
         shared = await run_in_threadpool(run_store, lambda store: library.visible(store, None, ids)) if ids else {}
-    except HostedStorageError:
+    except (HostedStorageError, sqlite3.DatabaseError):
         shared = {}  # The text badge is optional: the search itself must still work.
     if shared:
         result = {**result, "findings": [{**f, "library_text": True} if f["id"] in shared else f

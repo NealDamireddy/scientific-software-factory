@@ -222,8 +222,23 @@ def library_rows():
         return rows(store)
 
 
-def test_source_route_forwards_source_id(client, uvvis_lab_dict, b12_experiment_dict):
-    order_id = portal_order(uvvis_lab_dict, b12_experiment_dict)
+def test_worker_can_answer_from_the_suggested_catalog_source(client):
+    project = client.post("/api/research-projects", json={"title": "Reader calibration"}).json()
+    result = client.post("/api/investigations", json={
+        "project_id": project["id"], "request_id": "e6931ad4-675c-4f62-aa09-0dfa0eaa7fd1",
+        "objective": "Ask a worker to draft a procedure to check wavelength accuracy on the Agilent Cary 60",
+        "choices": {"kind": "procedure"},
+    })
+    assert result.is_success, result.text
+    order_id = result.json()["resources"][0]["id"]
+    with Store(os.environ["LABFACTORY_LOCAL_DB"]) as store:
+        agent = AgentTools(store)
+        agent.claim_work_order(order_id, "worker")
+        agent.submit_artifact(order_id, "worker", QUESTION)
+    detail = client.get(f"/api/orders/{order_id}?submission=latest").json()
+    assert detail["draft"]["automatic"] is False and detail["submissions"][0]["artifact"] == QUESTION
+    source = next(item for item in detail["draft"]["suggested_sources"] if item["id"] == CATALOG)
+    assert source["title"] and source["locator"]
     bad = client.post(f"/api/procedures/{order_id}/source",
                       json={"title": "T", "text": "Read the mass.", "source_id": "nope"})
     assert bad.status_code == 400
@@ -231,7 +246,7 @@ def test_source_route_forwards_source_id(client, uvvis_lab_dict, b12_experiment_
                       json={"title": "T", "text": "Read the mass.", "source_id": CATALOG})
     assert res.status_code == 201
     with Store(os.environ["LABFACTORY_LOCAL_DB"]) as store:
-        assert [e["source_id"] for e in library.latest(store, uvvis_lab_dict["id"])] == [CATALOG]
+        assert [e["source_id"] for e in library.latest(store, project["lab_id"])] == [source["id"]]
 
 
 @pytest.mark.parametrize("title,text", [("t" * 251, "Read the mass."),

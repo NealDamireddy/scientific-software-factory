@@ -129,17 +129,20 @@ def append(store, actor: str, passage: str, *, source_id: str | None = None, tit
     if scope == SHARED:
         raise ContextError("Lab id must be non-empty text.")
     passage = passage.strip()
-    resolved, kind, resolved_title, origin = _resolve_source(
-        store, actor, source_id, title, lab_id, {SHARED, scope})
-    base = visible(store, lab_id, [resolved]).get(resolved)
-    if base is None:
-        return _store(store, actor, passage, resolved, scope, kind, resolved_title, origin)
-    text = get(store, base["id"])["text"]
-    if passage in text:
-        return base
-    combined = text.rstrip() + "\n\n" + passage
-    _validate_text(combined)
-    return _store(store, actor, combined, resolved, scope, base["kind"], base["title"], base["origin"])
+    with store.transaction():
+        resolved, kind, resolved_title, origin = _resolve_source(
+            store, actor, source_id, title, lab_id, {SHARED, scope})
+        base = visible(store, lab_id, [resolved]).get(resolved)
+        if base is None:
+            return _store(store, actor, passage, resolved, scope, kind, resolved_title, origin)
+        text = get(store, base["id"])["text"]
+        if passage in text:
+            if base["scope"] == scope:
+                return base
+            return _insert(store, actor, resolved, scope, base["kind"], base["title"], base["origin"], base["digest"])
+        combined = text.rstrip() + "\n\n" + passage
+        _validate_text(combined)
+        return _store(store, actor, combined, resolved, scope, base["kind"], base["title"], base["origin"])
 
 
 def get(store, entry_id: int) -> dict:

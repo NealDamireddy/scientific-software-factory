@@ -104,3 +104,12 @@ def test_search_survives_a_failing_library_lookup(client, monkeypatch):
     result = client.get(SEARCH)
     assert result.status_code == 200
     assert result.json()["findings"] and all("library_text" not in f for f in result.json()["findings"])
+
+
+def test_search_survives_an_unopenable_local_database(client, monkeypatch, tmp_path):
+    expected = client.get(SEARCH).json()
+    assert any(finding["id"] == CATALOG for finding in expected["findings"])
+    monkeypatch.setenv("LABFACTORY_LOCAL_DB", str(tmp_path / "missing-directory" / "db.sqlite"))
+    response = client.get(SEARCH)
+    assert response.status_code == 200
+    assert response.json() == expected
