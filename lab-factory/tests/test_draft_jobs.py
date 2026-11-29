@@ -94,6 +94,8 @@ def test_author_then_commit_matches_complete(store):
     assert committed == first_draft.detail(store, second)
 
     def same(detail, order_id):
+        # The two submissions can fall in different clock seconds; everything else must match.
+        detail = {**detail, "submission": {**detail["submission"], "submitted_at": None}}
         text = json.dumps(detail, sort_keys=True)
         return text.replace(order_id, "ORDER")
     assert same(committed, second) == same(expected, first)
