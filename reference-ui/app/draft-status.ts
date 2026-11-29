@@ -18,7 +18,14 @@ export function draftStatus(
     };
   }
   if (author?.state === "running") {
-    return { text: "A worker is drafting this procedure.", polling: true, canRetry: false };
+    return {
+      // Unknown is treated as connected, as for a queued draft.
+      text: connected === false
+        ? "A worker started this draft, but no worker has checked in during the last 5 minutes. The draft returns to the queue if the worker does not come back."
+        : "A worker is drafting this procedure.",
+      polling: true,
+      canRetry: false,
+    };
   }
   return {
     // Unknown (the workers answer has not arrived, or failed) is treated as connected.

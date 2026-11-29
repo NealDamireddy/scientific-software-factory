@@ -144,7 +144,9 @@ function experimentStatus(experiment: Experiment) {
   switch (item.status) {
     case "open": return subject + " is waiting for a worker.";
     case "drafting":
-    case "in_progress": return item.kind === "procedure" ? "Your procedure is queued for drafting." : "A worker is building your analysis app.";
+    case "in_progress":
+      if (item.kind !== "procedure") return "A worker is building your analysis app.";
+      return item.automatic ? "Your procedure is queued for drafting." : "A worker is writing your procedure.";
     case "in_review": return subject + (item.kind === "procedure" ? " draft" : "") + " is ready for review.";
     case "released":
     case "ready": return subject + " is ready to use.";

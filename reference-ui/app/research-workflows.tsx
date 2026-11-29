@@ -40,18 +40,24 @@ export function useRead<T>(path: string | undefined, pending?: (value:T) => bool
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let delay = nextPollDelay();
+    let waiting = false;
+    const again = () => {
+      timer = setTimeout(read, delay);
+      delay = nextPollDelay(delay);
+    };
     async function read() {
       try {
         const value = await researchRequest<T>(requestPath, undefined, controller.signal);
         if (controller.signal.aborted) return;
         setData(value);
-        if (pending?.(value)) {
-          timer = setTimeout(read, delay);
-          delay = nextPollDelay(delay);
-        }
+        setError("");
+        waiting = Boolean(pending?.(value));
       } catch (failure) {
-        if (!controller.signal.aborted) setError(message(failure));
+        if (controller.signal.aborted) return;
+        // A transient failure keeps the shown data; only a read that never produced a value stops here.
+        setError(message(failure));
       }
+      if (waiting) again();
     }
     void read();
     return () => { controller.abort(); clearTimeout(timer); };

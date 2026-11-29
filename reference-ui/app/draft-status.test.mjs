@@ -21,10 +21,17 @@ test("a failed draft shows its error and offers a retry", () => {
 });
 
 test("a running draft reports a worker", () => {
-  assert.deepEqual(
-    draftStatus("drafting", { state: "running", attempts: 1, error: null }, false),
-    { text: "A worker is drafting this procedure.", polling: true, canRetry: false },
-  );
+  const running = { state: "running", attempts: 1, error: null };
+  const drafting = { text: "A worker is drafting this procedure.", polling: true, canRetry: false };
+  assert.deepEqual(draftStatus("drafting", running, true), drafting);
+  assert.deepEqual(draftStatus("drafting", running, undefined), drafting);
+});
+
+test("a running draft whose worker has gone quiet says so and keeps polling", () => {
+  assert.deepEqual(draftStatus("drafting", { state: "running", attempts: 1, error: null }, false), {
+    text: "A worker started this draft, but no worker has checked in during the last 5 minutes. The draft returns to the queue if the worker does not come back.",
+    polling: true, canRetry: false,
+  });
 });
 
 test("a queued draft depends on whether a worker is connected", () => {
