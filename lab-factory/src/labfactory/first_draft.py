@@ -71,9 +71,21 @@ def detail(store, order_id):
         sources = procedure_drafts.review_passages(lab, exp, {"steps": [{"evidence": evidence}]})
     assessment = store.connection.execute("SELECT plan,input_kind FROM procedure_decision_evidence WHERE work_order_id=?",
                                           (order_id,)).fetchone()
+    input_kind = assessment["input_kind"] if assessment else None
+    if assessment is None:
+        method_gap = row["question_step"] is not None or not (exp.documents or lab.documents)
+    else:
+        method_gap = input_kind == "missing_method_detail"
+    if question and method_gap:
+        # Keep library pointers out of the submitted artifact and subsequent independent assessments.
+        pointers = (briefing.load(store, order_id) or {}).get("reference_library", {})
+        findings = pointers.get("findings", [])
+        if findings and not any(f["locator"] in question and f["title"] in question for f in findings):
+            source = findings[0]
+            question += f" A possible source for the passage is {source['title']} ({source['locator']})."
     return {
         "decision_evidence": json.loads(assessment["plan"]) if assessment and assessment["plan"] else [],
-        "input_kind": assessment["input_kind"] if assessment else None,
+        "input_kind": input_kind,
         "documents": [{"id": d.id, "title": d.title, "kind": d.kind} for d in (*exp.documents, *lab.documents)],
         "order": asdict(order), "state": state, "question": question,
         "question_step": None if row["question_step"] is None else row["question_step"] + 1,

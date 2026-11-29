@@ -52,6 +52,7 @@ class ReferenceIndex:
         self.aliases = sorted(aliases, key=lambda pair: -len(pair[0]))
         self.context_terms = set(config["context_terms"])
         self.models = {}
+        self.model_names = {}
         for path in sorted(directory.glob("instruments*.json")):
             for item in _read(path):
                 key = _id(item, self.models)
@@ -59,6 +60,14 @@ class ReferenceIndex:
                     raise ValueError(f"Reserved scope identifier {key}")
                 self.models[key] = {**item, "scope": "model",
                                     "techniques": item.get("techniques", [item["technique"]])}
+                for name in [item["model"], *item["aliases"]]:
+                    for form in (name, f"{item['manufacturer']} {name}"):
+                        normalized = " ".join(_words(form))
+                        if normalized:
+                            self.model_names.setdefault(normalized, set()).add(key)
+        # Match a specific alias like "UV5 Nano" before its shorter sibling "UV5".
+        names = sorted(self.model_names, key=len, reverse=True)
+        self.model_pattern = re.compile(r"\b(?:" + "|".join(map(re.escape, names)) + r")\b")
         families = {t for m in self.models.values() for t in m["techniques"]}
         self.labels = {t: config["technique_names"].get(t, t.upper()) for t in sorted(families)}
         self.family_terms = {t: _tokens(t, self.aliases) for t in families}
@@ -202,16 +211,14 @@ def source(identifier):
     return json.loads(row[0])
 
 
-def model_for(text):
-    """Return the catalog model id when exactly one model is named in the text, else None."""
-    if not isinstance(text, str) or not text.strip():
-        return None
-    haystack = " " + " ".join(_words(text)) + " "
+def model_for(*texts):
+    """Return the catalog model id when exactly one distinct model is named across the inputs."""
+    index = _index()
     found = set()
-    for key, item in _index().models.items():
-        forms = [item["model"], f"{item['manufacturer']} {item['model']}", *item["aliases"]]
-        if any(" " + " ".join(_words(form)) + " " in haystack for form in forms if _words(form)):
-            found.add(key)
+    for text in texts:
+        if isinstance(text, str):
+            for match in index.model_pattern.finditer(" ".join(_words(text))):
+                found.update(index.model_names[match.group()])
     return found.pop() if len(found) == 1 else None
 
 
