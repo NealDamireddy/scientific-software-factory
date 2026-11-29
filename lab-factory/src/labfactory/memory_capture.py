@@ -96,15 +96,27 @@ def resource_node(store: Store, resource_id: str) -> str:
     return _order_node(store, WorkOrders(store).get(resource_id))[0]
 
 
-def _project_instruments(store: Store, project: str | None, lab_id: str) -> list[tuple[str, dict]]:
-    if project is None:
+def _instruments(store: Store, lab_id: str, lab_revision: int | None, experiment_id: str | None,
+                 experiment_revision: int | None = None) -> list[tuple[str, dict]]:
+    if experiment_id is None:
         return []
     try:
-        experiment, _ = store.get_experiment(project)
-        lab, _ = store.get_lab(lab_id)
+        experiment, _ = store.get_experiment(experiment_id, experiment_revision)
+        lab, _ = store.get_lab(lab_id, lab_revision)
     except (NotFound, ContextError):
         return []
-    return [(key, to_dict(lab.instrument(key))) for key in experiment.instrument_ids if lab.instrument(key)]
+    return [(key, to_dict(instrument)) for key in experiment.instrument_ids
+            if (instrument := lab.instrument(key)) is not None]
+
+
+def _order_instruments(store: Store, order: WorkOrder) -> tuple[str, str, str | None, list[tuple[str, dict]]]:
+    """Return the order's resource node, memory lab, project and the instruments it relied on."""
+    node, lab_id, project = _order_node(store, order)
+    if lab_id == order.lab_id:
+        instruments = _instruments(store, lab_id, order.lab_revision, order.experiment_id, order.experiment_revision)
+    else:
+        instruments = _instruments(store, lab_id, None, project)
+    return node, lab_id, project, instruments
 
 
 def _record_basis(store: Store, node: str, lab_id: str, resource_id: str, submission: int | None,
@@ -119,26 +131,18 @@ def _record_basis(store: Store, node: str, lab_id: str, resource_id: str, submis
 
 
 def on_release(store: Store, order: WorkOrder, submission: int) -> None:
-    node, lab_id, project = _order_node(store, order)
-    if lab_id == order.lab_id:
-        try:
-            lab, _ = store.get_lab(order.lab_id, order.lab_revision)
-            experiment, _ = store.get_experiment(order.experiment_id, order.experiment_revision)
-        except (NotFound, ContextError):
-            instruments = []
-        else:
-            instruments = [(key, to_dict(lab.instrument(key))) for key in experiment.instrument_ids
-                           if lab.instrument(key)]
-    else:
-        instruments = _project_instruments(store, project, lab_id)
+    node, lab_id, _, instruments = _order_instruments(store, order)
     _record_basis(store, node, lab_id, order.id, submission, instruments)
 
 
 def on_rejection(store: Store, order: WorkOrder, submission: int, person: str, reason: str) -> None:
-    target, lab_id, project = _order_node(store, order)
-    note = add_node(store.connection, lab_id=lab_id, kind="note", body={"text": reason, "note_type": "correction"},
+    target, lab_id, project, instruments = _order_instruments(store, order)
+    db = store.connection
+    note = add_node(db, lab_id=lab_id, kind="note", body={"text": reason, "note_type": "correction"},
                     actor=person, source_kind="rejection", source_ref=f"{order.id}#{submission}", project_id=project)
-    link(store.connection, note, target, "about")
+    link(db, note, target, "about")
+    for instrument_id, _ in instruments:
+        link(db, note, instrument_node(db, lab_id, instrument_id), "about")
 
 
 def on_supersede(store: Store, previous_order: str | None, new_order: str) -> None:
@@ -153,7 +157,7 @@ def on_app_ready(store: Store, request_id: str) -> None:
     for context in contexts:
         lab = context.get("lab", {})
         found = ([(i["id"], i) for i in lab.get("instruments", ())] if lab.get("id") == lab_id
-                 else _project_instruments(store, project, lab_id))
+                 else _instruments(store, lab_id, None, project))
         for instrument_id, data in found:
             if instrument_id not in seen:
                 seen.add(instrument_id)

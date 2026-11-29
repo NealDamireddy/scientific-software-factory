@@ -66,7 +66,8 @@ def test_reject_records_observed_correction(orders, store):
     assert note["body"] == {"text": reason, "note_type": "correction"}
     assert (note["status"], note["verified"], note["actor"]) == ("observed", False, "pi")
     assert note["label"] == memory.UNVERIFIED_LABEL
-    assert _edges(store, note["id"]) == {(memory.node_id(LAB, "protocol", "work_order", id), "about")}
+    assert _edges(store, note["id"]) == {(memory.node_id(LAB, "protocol", "work_order", id), "about"),
+                                         (memory.instrument_node(store.connection, LAB, "uvvis-1"), "about")}
     assert _basis(store, id) == []
 
 
