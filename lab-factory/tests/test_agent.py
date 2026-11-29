@@ -77,5 +77,5 @@ def test_rejected_work_reaches_next_agent(store, order_id):
 def test_server_exposes_no_approval(tmp_path):
     tools = asyncio.run(build_server(str(tmp_path / "stdio.db")).list_tools())
     assert {tool.name for tool in tools} == {
-        "list_work_orders", "get_work_order_context", "claim_work_order", "submit_artifact",
+        "list_work_orders", "get_work_order_context", "claim_work_order", "submit_artifact", "get_lab_memory",
     }

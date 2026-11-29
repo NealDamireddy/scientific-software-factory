@@ -14,7 +14,7 @@ from labfactory.workorders import WorkOrders
 
 
 ORIGIN = "https://lab.example.test"
-TOOL_NAMES = {"list_work_orders", "claim_work_order", "get_work_order_context", "submit_artifact"}
+TOOL_NAMES = {"list_work_orders", "claim_work_order", "get_work_order_context", "submit_artifact", "get_lab_memory"}
 
 
 @pytest.fixture

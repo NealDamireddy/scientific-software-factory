@@ -257,7 +257,7 @@ def test_public_review_keeps_mcp_worker_only(client, monkeypatch):
     allowed = client.post("/mcp", json=rpc, headers={"Authorization": "Bearer " + AGENT_TOKEN})
     assert allowed.status_code == 200
     assert {tool["name"] for tool in allowed.json()["result"]["tools"]} == {
-        "list_work_orders", "get_work_order_context", "claim_work_order", "submit_artifact",
+        "list_work_orders", "get_work_order_context", "claim_work_order", "submit_artifact", "get_lab_memory",
     }
 
 

@@ -1,4 +1,4 @@
-"""The four operations available to a connected coding agent."""
+"""The operations available to a connected coding agent."""
 
 from copy import deepcopy
 from dataclasses import asdict
@@ -6,7 +6,7 @@ from functools import wraps
 
 from . import analysis_requests, offline_app, stage_plot
 from .artifacts import ARTIFACT_EXAMPLES, ArtifactError
-from .context import to_dict
+from .context import ContextError, to_dict
 from .store import NotFound, Store
 from .workorders import WorkOrderError, WorkOrders
 
@@ -38,7 +38,7 @@ def _return_domain_errors(method):
     def call(*args, **kwargs):
         try:
             return method(*args, **kwargs)
-        except (NotFound, WorkOrderError, ArtifactError) as exc:
+        except (NotFound, WorkOrderError, ArtifactError, ContextError) as exc:
             return {"error": str(exc)}
     return call
 
@@ -47,6 +47,24 @@ class AgentTools:
     def __init__(self, store: Store):
         self._store = store
         self._orders = WorkOrders(store)
+
+    @_return_domain_errors
+    def get_lab_memory(self, lab_id: str, node_id: str = "", kind: str = "") -> dict:
+        from . import memory, memory_read
+        if node_id:
+            detail = memory_read.node_detail(self._store, node_id, depth=1)
+            if detail["node"]["lab_id"] != lab_id:
+                raise NotFound(f"unknown memory node {node_id}")
+            return detail
+        if kind and kind not in memory.NODE_KINDS:
+            raise ContextError(f"kind must be one of {', '.join(memory.NODE_KINDS)}")
+        result = memory_read.overview(self._store, lab_id)
+        if kind:
+            with self._store.read_transaction() as db:
+                rows = db.execute("SELECT id FROM memory_nodes WHERE lab_id=? AND kind=? "
+                                  "ORDER BY created_at DESC, rowid DESC LIMIT 50", (lab_id, kind)).fetchall()
+                result["nodes"] = [memory.get_node(db, row[0]) for row in rows]
+        return result
 
     @_return_domain_errors
     def list_work_orders(self, status: str = "open") -> list[dict] | dict:

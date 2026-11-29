@@ -1,4 +1,4 @@
-"""Authenticated, stateless Streamable HTTP transport for the four agent operations."""
+"""Authenticated, stateless Streamable HTTP transport for the agent operations."""
 
 import json
 import logging
@@ -123,6 +123,11 @@ def _agent_server(run_store, agent_name: str, security: TransportSecuritySetting
         if error := _artifact_limit_error(artifact):
             return {"error": error}
         return await stored(lambda agent: agent.submit_artifact(work_order_id, worker, artifact, claim_id), write=True)
+
+    @server.tool()
+    async def get_lab_memory(lab_id: str, node_id: str = "", kind: str = "") -> dict:
+        """Read what this lab has learned: instruments, calibrations, protocols, runs and notes. Items marked verified: false have not been checked by a lab steward."""
+        return await stored(lambda agent: agent.get_lab_memory(lab_id, node_id, kind))
 
     reference_resources.register(server)
     return server

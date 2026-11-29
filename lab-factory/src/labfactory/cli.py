@@ -52,7 +52,7 @@ def _parser() -> argparse.ArgumentParser:
     requeue.add_argument("--by", required=True, metavar="REVIEWER")
     requeue.add_argument("--reason", required=True, metavar="TEXT")
     _memory_parser(groups)
-    groups.add_parser("serve", help="serve the four agent tools over stdio")
+    groups.add_parser("serve", help="serve the five agent tools over stdio")
     return parser
 
 
