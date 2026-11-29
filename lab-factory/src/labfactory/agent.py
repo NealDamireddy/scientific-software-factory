@@ -38,7 +38,21 @@ def _return_domain_errors(method):
     def call(*args, **kwargs):
         try:
             return method(*args, **kwargs)
-        except (NotFound, WorkOrderError, ArtifactError, ContextError) as exc:
+        except (NotFound, WorkOrderError, ArtifactError) as exc:
+            return {"error": str(exc)}
+    return call
+
+
+def _return_draft_errors(method):
+    return _return_domain_errors(_return_context_errors(method))
+
+
+def _return_context_errors(method):
+    @wraps(method)
+    def call(*args, **kwargs):
+        try:
+            return method(*args, **kwargs)
+        except ContextError as exc:
             return {"error": str(exc)}
     return call
 
@@ -166,16 +180,16 @@ class AgentTools:
             "artifact_digest": submission.artifact_digest,
         }
 
-    @_return_domain_errors
+    @_return_draft_errors
     def claim_procedure_draft(self, worker: str) -> dict:
         workers.seen(self._store, worker)
         return {"job": source_drafter.claim(self._store)}
 
-    @_return_domain_errors
+    @_return_draft_errors
     def submit_procedure_draft(self, worker: str, work_order_id: str, token: str, outcome: dict) -> dict:
         state = source_drafter.commit(self._store, work_order_id, token, outcome)
         return {"state": state["state"], "work_order_id": work_order_id}
 
-    @_return_domain_errors
+    @_return_draft_errors
     def fail_procedure_draft(self, worker: str, work_order_id: str, token: str, error: str) -> dict:
         return source_drafter.fail(self._store, work_order_id, token, error)

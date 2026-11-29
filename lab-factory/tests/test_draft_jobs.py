@@ -254,3 +254,22 @@ def test_commit_rejects_a_malformed_outcome(store, change):
     row = store.connection.execute("SELECT token FROM procedure_author_jobs WHERE work_order_id=?",
                                    (order_id,)).fetchone()
     assert row["token"] == job["token"]
+
+
+def test_commit_keeps_the_lease_when_the_submission_is_refused(store, monkeypatch):
+    order_id = _start(store)
+    job = source_drafter.claim(store)
+    outcome = source_drafter.author(*_rebuilt(job))
+    before = _evidence(store, order_id)
+
+    def refuse(*_args, **_kwargs):
+        raise WorkOrderError("refused")
+    monkeypatch.setattr(WorkOrders, "submit", refuse)
+    with pytest.raises(WorkOrderError, match="refused"):
+        source_drafter.commit(store, order_id, job["token"], outcome)
+    assert _no_submission(store, order_id)
+    assert _evidence(store, order_id) == before
+    row = store.connection.execute("SELECT token FROM procedure_author_jobs WHERE work_order_id=?",
+                                   (order_id,)).fetchone()
+    assert row["token"] == job["token"]
+    assert source_drafter.fail(store, order_id, job["token"], "x")["attempts"] == 1

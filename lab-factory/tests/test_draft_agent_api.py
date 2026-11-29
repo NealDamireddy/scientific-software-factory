@@ -186,3 +186,15 @@ def test_tools_are_listed_on_both_transports(hosted, tmp_path):
                 assert NAMES <= {t.name for t in (await session.list_tools()).tools}
 
     asyncio.run(run())
+
+
+def test_existing_tools_still_raise_context_errors(store, monkeypatch):
+    from labfactory.context import ContextError
+    from labfactory.workorders import WorkOrders as Orders
+    order_id = _start(store)
+
+    def bad(*_args, **_kwargs):
+        raise ContextError("x")
+    monkeypatch.setattr(Orders, "pinned_context", bad)
+    with pytest.raises(ContextError):
+        AgentTools(store).get_work_order_context(order_id)

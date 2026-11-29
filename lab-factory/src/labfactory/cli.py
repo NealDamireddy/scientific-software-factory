@@ -51,7 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     requeue.add_argument("--claim", type=int, required=True, metavar="CLAIM_ID")
     requeue.add_argument("--by", required=True, metavar="REVIEWER")
     requeue.add_argument("--reason", required=True, metavar="TEXT")
-    groups.add_parser("serve", help="serve the four agent tools over stdio")
+    groups.add_parser("serve", help="serve the agent tools over stdio")
     return parser
 
 
