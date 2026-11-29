@@ -78,3 +78,37 @@ def test_memory_api_reuse_decision(client):
     assert [w["code"] for w in res.json()["warnings"]]
     assert client.post("/api/memory/reuse", json={**body, "decision": "maybe"}).status_code == 400
     assert client.post("/api/memory/reuse", json={"resource_id": "x"}).status_code == 400
+
+
+def _raw(client, path, text):
+    return client.post(path, content=text, headers={"Content-Type": "application/json"})
+
+
+def test_memory_api_rejects_non_finite_numbers(lab):
+    assert lab.post(f"/api/memory/labs/{LAB}/stewards", json={"person": "Ada"}).status_code == 201
+    calibration = ('{"instrument_id": "uvvis-1", "calibration": {"performed_at": "2026-11-01", '
+                   '"performed_by": "Ada", "curve": {"s": %s}}}')
+    for value in ("NaN", "Infinity", "-Infinity"):
+        assert _raw(lab, f"/api/memory/labs/{LAB}/calibrations", calibration % value).status_code == 400
+    for path, body in ((f"/api/memory/labs/{LAB}/notes", '{"text": "x", "note_type": NaN}'),
+                       ("/api/memory/reuse", '{"resource_id": "x", "project_id": "y", "decision": Infinity, "note": "ok"}'),
+                       ("/api/memory/nodes/mem-0/promote", '{"note": -Infinity}')):
+        response = _raw(lab, path, body)
+        assert response.status_code == 400 and "finite" in response.json()["error"]
+    assert lab.get(f"/api/memory/labs/{LAB}/queue").status_code == 200
+    assert lab.post(f"/api/memory/labs/{LAB}/calibrations", json={"instrument_id": "uvvis-1", "calibration": {
+        "performed_at": "2026-11-01", "performed_by": "Ada", "curve": {"s": 1.0}}}).status_code == 201
+    assert lab.get(f"/api/memory/labs/{LAB}/queue").status_code == 200
+
+
+def test_memory_api_rejects_malformed_fields(lab):
+    note = lab.post(f"/api/memory/labs/{LAB}/notes", json={"text": "first"}).json()
+    for about in ([{"id": note["id"]}], note["id"], [5]):
+        assert lab.post(f"/api/memory/labs/{LAB}/notes", json={"text": "x", "about": about}).status_code == 400
+    assert lab.post(f"/api/memory/labs/{LAB}/stewards", json={"person": "Ada"}).status_code == 201
+    for value in ({}, 5):
+        assert lab.post(f"/api/memory/nodes/{note['id']}/promote", json={"note": value}).status_code == 400
+    for depth in ("²", "1" * 400, "0x2", "-1", "", "1234"):
+        assert lab.get(f"/api/memory/nodes/{note['id']}", params={"depth": depth}).status_code == 400
+    assert lab.get(f"/api/memory/nodes/{note['id']}", params={"depth": "3"}).status_code == 200
+    assert lab.post(f"/api/memory/labs/{LAB}/stewards", json={"person": "\x07"}).status_code == 400

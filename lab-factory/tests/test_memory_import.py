@@ -195,10 +195,30 @@ def test_zip_extraction_failures_are_domain_errors(lab_store):
             memory_import.import_file(lab_store, "emory-biophys", "Ada", "x.zip", data)
 
 
-def test_reimport_does_not_add_edges_to_existing_node(lab_store):
+def test_reimport_does_not_add_edges_to_linked_node(lab_store, uvvis_lab_dict):
     pytest.importorskip("allotropy")
+    data = {**uvvis_lab_dict, "instruments": [*uvvis_lab_dict["instruments"],
+                                              {**uvvis_lab_dict["instruments"][0], "id": "uvvis-2"}]}
+    lab_store.put_lab(context.lab_from_dict(data))
     args = (lab_store, "emory-biophys", "Ada", "v.csv", _visionlite())
-    first = memory_import.import_file(*args, vendor="THERMO_FISHER_VISIONLITE")
-    second = memory_import.import_file(*args, vendor="THERMO_FISHER_VISIONLITE", instrument_id="uvvis-1")
-    assert second["id"] == first["id"] and second["body"]["instrument_match"] == "unconfirmed"
-    assert lab_store.connection.execute("SELECT COUNT(*) FROM memory_edges WHERE src=?", (first["id"],)).fetchone()[0] == 0
+    first = memory_import.import_file(*args, vendor="THERMO_FISHER_VISIONLITE", instrument_id="uvvis-1")
+    second = memory_import.import_file(*args, vendor="THERMO_FISHER_VISIONLITE", instrument_id="uvvis-2")
+    assert second["id"] == first["id"] and second["body"]["instrument_match"] == "given"
+    assert "linked_instrument" not in second
+    assert lab_store.connection.execute("SELECT COUNT(*) FROM memory_edges WHERE src=?", (first["id"],)).fetchone()[0] == 1
+
+
+def test_reimport_with_instrument_links_unconfirmed_run(lab_store):
+    pytest.importorskip("allotropy")
+    first = memory_import.import_file(lab_store, "emory-biophys", "Ada", "v.csv", _visionlite(),
+                                      vendor="THERMO_FISHER_VISIONLITE")
+    assert first["body"]["instrument_match"] == "unconfirmed" and "linked_instrument" not in first
+    again = memory_import.import_file(lab_store, "emory-biophys", "Bo", "v.csv", _visionlite(),
+                                      vendor="THERMO_FISHER_VISIONLITE", instrument_id="uvvis-1")
+    assert again["id"] == first["id"] and again["body"] == first["body"] and again["linked_instrument"] == "uvvis-1"
+    edges = lab_store.connection.execute("SELECT dst, kind FROM memory_edges WHERE src=?", (first["id"],)).fetchall()
+    assert [(e["dst"], e["kind"]) for e in edges] == [(memory.node_id("emory-biophys", "instrument", "lab", "uvvis-1"),
+                                                      "uses_instrument")]
+    third = memory_import.import_file(lab_store, "emory-biophys", "Bo", "v.csv", _visionlite(),
+                                      vendor="THERMO_FISHER_VISIONLITE", instrument_id="uvvis-1")
+    assert "linked_instrument" not in third

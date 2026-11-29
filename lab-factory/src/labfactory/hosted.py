@@ -6,6 +6,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 from urllib.parse import quote, urlsplit
 
 from starlette.applications import Starlette
@@ -645,6 +646,8 @@ def _memory_body(data, required, optional):
     if not required <= set(data) or set(data) - required - optional:
         raise HTTPException(400, f"Supply {', '.join(sorted(required))}"
                             + (f" and optionally {', '.join(sorted(optional))}." if optional else "."))
+    from .memory import require_finite
+    require_finite(data)
     return data
 
 
@@ -667,10 +670,7 @@ async def memory_entry(request):
 
     def add(store):
         if entry == "notes":
-            about = d.get("about", [])
-            if not isinstance(about, list):
-                raise ContextError("about must be a list of memory node ids")
-            return memory.add_note(store, lab_id, actor, d["text"], d.get("note_type", "general"), tuple(about))
+            return memory.add_note(store, lab_id, actor, d["text"], d.get("note_type", "general"), d.get("about", []))
         if entry == "conventions":
             return memory.add_convention(store, lab_id, actor, d["text"])
         if entry == "maintenance":
@@ -686,8 +686,6 @@ async def memory_entry(request):
                 raise ContextError("content_base64 must be base64 text") from None
             return memory_import.import_file(store, lab_id, actor, d["filename"], content,
                                              d.get("vendor"), d.get("instrument_id"))
-        if not isinstance(d["person"], str):
-            raise ContextError("person must be text")
         return memory.add_steward(store, lab_id, d["person"], actor)
 
     return _response(await run_in_threadpool(run_store, add, write=True), 201)
@@ -696,8 +694,8 @@ async def memory_entry(request):
 async def memory_node(request):
     _reviewer(request)
     depth = request.query_params.get("depth", "1")
-    if not depth.isdigit():
-        raise HTTPException(400, "depth must be a whole number.")
+    if not re.fullmatch(r"[0-9]{1,3}", depth):
+        raise HTTPException(400, "depth must be a whole number from 1 to 3.")
     from . import memory_read
     return _response(await run_in_threadpool(
         run_store, lambda store: memory_read.node_detail(store, request.path_params["id"], int(depth))))

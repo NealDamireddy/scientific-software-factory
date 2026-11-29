@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import datetime
+import math
 import re
 import sqlite3
 import uuid
@@ -107,9 +108,24 @@ def require_steward(db: sqlite3.Connection, lab_id: str, person: str) -> None:
         raise NotSteward(f"{person} is not a steward of lab {lab_id}")
 
 
+def person_name(value, field: str = "actor") -> str:
+    """Validate a person's name as memory stores it: 1-120 printable characters, without outer spaces."""
+    name = value.strip() if isinstance(value, str) else ""
+    if not 0 < len(name) <= 120 or not name.isprintable():
+        raise ContextError(f"{field} must be 1-120 printable characters")
+    return name
+
+
+def require_finite(value, field: str = "Numbers") -> None:
+    """Reject NaN and infinities anywhere in a decoded JSON value."""
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ContextError(f"{field} must be finite.")
+    for item in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+        require_finite(item, field)
+
+
 def add_steward(store: Store, lab_id: str, person: str, actor: str) -> dict:
-    if not person.strip() or not actor.strip():
-        raise LabMemoryError("steward and actor are required")
+    person, actor = person_name(person, "steward"), person_name(actor)
     store.get_lab(lab_id)
     with store.transaction() as db:
         current = stewards(db, lab_id)
@@ -137,6 +153,27 @@ def _date(value, field) -> str:
     return value
 
 
+def _check_curve(value, depth: int = 1) -> None:
+    if value is None or isinstance(value, (bool, int, float)):
+        return
+    if isinstance(value, str):
+        if len(value) > 200:
+            raise ContextError("curve text must be at most 200 characters")
+        return
+    if not isinstance(value, (dict, list)):
+        raise ContextError("curve must hold JSON values")
+    if depth > 3 or len(value) > 50:
+        raise ContextError("curve can nest 3 levels deep with at most 50 entries in each")
+    for key in value if isinstance(value, dict) else ():
+        _check_curve(key, depth)
+    for item in value.values() if isinstance(value, dict) else value:
+        _check_curve(item, depth + 1)
+
+
+def _finite_number(value) -> bool:
+    return type(value) in (int, float) and (type(value) is int or math.isfinite(value))
+
+
 def _check_calibration(data) -> dict:
     if not isinstance(data, dict):
         raise ContextError("calibration must be an object")
@@ -147,13 +184,15 @@ def _check_calibration(data) -> dict:
               "performed_by": _text(data.get("performed_by"), "performed_by")}
     if not isinstance(data.get("curve"), dict) or not data["curve"]:
         raise ContextError("curve must be a nonempty object")
+    require_finite(data["curve"], "curve numbers")
+    _check_curve(data["curve"])
     result["curve"] = data["curve"]
     if "valid_range" in data:
         rng = data["valid_range"]
         if (not isinstance(rng, dict) or set(rng) != {"min", "max", "unit"}
-                or any(type(rng[k]) not in (int, float) for k in ("min", "max"))
-                or not isinstance(rng["unit"], str) or not rng["unit"].strip()):
-            raise ContextError("valid_range must be {min, max, unit}")
+                or not all(_finite_number(rng[k]) for k in ("min", "max"))
+                or not isinstance(rng["unit"], str) or not 0 < len(rng["unit"].strip()) <= 200):
+            raise ContextError("valid_range must be {min, max, unit} with finite numbers")
         result["valid_range"] = rng
     if "standard" in data:
         std = data["standard"]
@@ -166,8 +205,7 @@ def _check_calibration(data) -> dict:
 
 def _capture(store: Store, lab_id: str, kind: str, body: dict, actor: str, edges=(),
              instrument_id: str | None = None) -> dict:
-    if not isinstance(actor, str) or not actor.strip():
-        raise ContextError("actor is required")
+    actor = person_name(actor)
     lab, _ = store.get_lab(lab_id)
     if instrument_id is not None and lab.instrument(instrument_id) is None:
         raise ContextError(f"unknown instrument {instrument_id} in lab {lab_id}")
@@ -192,6 +230,8 @@ def add_note(store: Store, lab_id: str, actor: str, text: str, note_type: str = 
              about: tuple[str, ...] = ()) -> dict:
     if note_type not in NOTE_TYPES:
         raise ContextError(f"note_type must be one of {', '.join(NOTE_TYPES)}")
+    if not isinstance(about, (list, tuple)) or not all(isinstance(target, str) for target in about):
+        raise ContextError("about must be a list of memory node ids")
     return _capture(store, lab_id, "note", {"text": _text(text), "note_type": note_type}, actor, tuple(about))
 
 
@@ -214,9 +254,10 @@ def add_calibration(store: Store, lab_id: str, instrument_id: str, actor: str, c
     return _capture(store, lab_id, "calibration", body, actor, instrument_id=instrument_id)
 
 
-def _review(store: Store, node: str, actor: str, decision: str, note: str, allowed: str) -> tuple[dict, object]:
-    if not isinstance(actor, str) or not actor.strip():
-        raise ContextError("actor is required")
+def _review(store: Store, node: str, actor: str, decision: str, note: str, allowed: str) -> tuple[dict, str]:
+    actor = person_name(actor)
+    if not isinstance(note, str):
+        raise ContextError("note must be text" if decision == "verified" else "reason must be text")
     if decision != "verified" and (not isinstance(note, str) or not note.strip()):
         raise LabMemoryError("a reason is required")
     current = get_node(store.connection, node)
@@ -225,7 +266,7 @@ def _review(store: Store, node: str, actor: str, decision: str, note: str, allow
         raise LabMemoryError(f"only {allowed} memory can be {decision}; this node is {current['status']}")
     if decision == "verified" and current["kind"] not in PROMOTABLE:
         raise LabMemoryError(f"{current['kind']} memory cannot be promoted")
-    return current, None
+    return current, actor
 
 
 def _record(db, node: str, decision: str, actor: str, note: str, revision: int | None) -> None:
@@ -235,7 +276,7 @@ def _record(db, node: str, decision: str, actor: str, note: str, revision: int |
 
 def promote(store: Store, node: str, actor: str, note: str = "") -> dict:
     with store.transaction() as db:
-        current, _ = _review(store, node, actor, "verified", note, "observed")
+        current, actor = _review(store, node, actor, "verified", note, "observed")
         revision = None
         if current["kind"] in ("note", "convention"):
             text = current["body"]["text"]
@@ -251,14 +292,14 @@ def promote(store: Store, node: str, actor: str, note: str = "") -> dict:
 
 def dismiss(store: Store, node: str, actor: str, reason: str) -> dict:
     with store.transaction() as db:
-        _review(store, node, actor, "dismissed", reason, "observed")
+        _, actor = _review(store, node, actor, "dismissed", reason, "observed")
         _record(db, node, "dismissed", actor, reason, None)
         return get_node(db, node)
 
 
 def retire(store: Store, node: str, actor: str, reason: str) -> dict:
     with store.transaction() as db:
-        current, _ = _review(store, node, actor, "retired", reason, "verified")
+        current, actor = _review(store, node, actor, "retired", reason, "verified")
         revision = None
         if current["kind"] in ("note", "convention"):
             lab, _ = store.get_lab(current["lab_id"])

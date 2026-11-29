@@ -185,3 +185,58 @@ def test_first_draft_inline_lab_ignores_memory_notes(store, uvvis_lab_dict):
     note = memory.add_note(store, lab, "Ada", "durable")["id"]
     memory.promote(store, note, "Ada")
     assert first_draft.start(store, "Ada", intake)["state"] == "in_review"
+
+
+@pytest.mark.parametrize("calibration", [
+    {**CAL, "curve": {"slope": float("nan")}},
+    {**CAL, "curve": {"points": [[0.0, float("inf")]]}},
+    {**CAL, "curve": {f"k{i}": 1.0 for i in range(51)}},
+    {**CAL, "curve": {"a": {"b": {"c": {"d": 1.0}}}}},
+    {**CAL, "curve": {"note": "x" * 201}},
+    {**CAL, "curve": {"fit": object()}},
+    {**CAL, "valid_range": {"min": 0.0, "max": float("inf"), "unit": "AU"}},
+    {**CAL, "valid_range": {"min": float("nan"), "max": 1.0, "unit": "AU"}},
+])
+def test_calibration_rejects_non_finite_or_oversized_curves(store, uvvis_lab_dict, calibration):
+    lab = _lab(store, uvvis_lab_dict)
+    with pytest.raises(context.ContextError):
+        memory.add_calibration(store, lab, "uvvis-1", "Ada", calibration)
+    assert not store.connection.execute("SELECT 1 FROM memory_nodes WHERE kind='calibration'").fetchone()
+
+
+def test_calibration_accepts_nested_curve(store, uvvis_lab_dict):
+    lab = _lab(store, uvvis_lab_dict)
+    curve = {"model": "linear", "points": [[0.0, 0.01], [1.0, 0.65]], "fit": {"r2": 0.999}}
+    node = memory.add_calibration(store, lab, "uvvis-1", "Ada", {**CAL, "curve": curve,
+                                  "valid_range": {"min": 0, "max": 2.5, "unit": "AU"}})
+    assert node["body"]["curve"] == curve
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 121, "Ada\x00", "Ada\nBo", 5])
+def test_steward_and_actor_names_are_validated(store, uvvis_lab_dict, name):
+    lab = _lab(store, uvvis_lab_dict)
+    with pytest.raises(context.ContextError):
+        memory.add_steward(store, lab, name, actor="Ada")
+    with pytest.raises(context.ContextError):
+        memory.add_steward(store, lab, "Ada", actor=name)
+    with pytest.raises(context.ContextError):
+        memory.add_note(store, lab, name, "hello")
+    assert memory.stewards(store.connection, lab) == []
+
+
+def test_steward_names_are_stripped(store, uvvis_lab_dict):
+    lab = _lab(store, uvvis_lab_dict)
+    assert memory.add_steward(store, lab, "  Dr. Ada  ", actor=" Dr. Ada ")["stewards"] == ["Dr. Ada"]
+    note = memory.add_note(store, lab, "Eve", "hello")
+    assert memory.promote(store, note["id"], " Dr. Ada")["verified"]
+
+
+def test_note_about_and_promote_note_must_be_text(store, uvvis_lab_dict):
+    lab = _stewarded(store, uvvis_lab_dict)
+    mine = memory.add_note(store, lab, "Ada", "first")
+    for about in (mine["id"], [{"id": mine["id"]}], [5]):
+        with pytest.raises(context.ContextError):
+            memory.add_note(store, lab, "Ada", "second", about=about)
+    for note in ({}, 5):
+        with pytest.raises(context.ContextError):
+            memory.promote(store, mine["id"], "Ada", note)

@@ -11,7 +11,8 @@ from pathlib import Path
 
 from . import experiment_catalog
 from .context import ContextError, canonical_digest, to_dict
-from .memory import LabMemoryError, current_calibration, get_node, is_shared_lab, node_id, require_steward, status
+from .memory import (LabMemoryError, current_calibration, get_node, is_shared_lab, node_id, person_name,
+                     require_steward, status)
 from .memory_capture import resource_node
 from .store import NotFound, Store
 
@@ -119,6 +120,7 @@ def reuse_state(db: sqlite3.Connection, resource_id: str, target_project: str, w
 
 def decide_reuse(store: Store, resource_id: str, target_project: str, actor: str, decision: str, note: str) -> dict:
     from . import research_experiments
+    actor = person_name(actor)
     if decision not in ("allow", "deny"):
         raise ContextError("decision must be allow or deny")
     if not isinstance(note, str) or not note.strip():

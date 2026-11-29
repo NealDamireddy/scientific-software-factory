@@ -9,7 +9,7 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 from .context import ContextError
-from .memory import LabMemoryError, add_node, get_node, instrument_node, link, node_id
+from .memory import LabMemoryError, add_node, get_node, instrument_node, link, node_id, person_name
 from .store import Store
 
 MAX_UPLOAD = 4 * 1024 * 1024
@@ -157,8 +157,7 @@ def _parse_rainbow(data: bytes) -> tuple[str, dict]:
 
 def import_file(store: Store, lab_id: str, actor: str, filename: str, data: bytes,
                 vendor: str | None = None, instrument_id: str | None = None) -> dict:
-    if not isinstance(actor, str) or not actor.strip():
-        raise ContextError("actor is required")
+    actor = person_name(actor)
     if not isinstance(filename, str) or not filename.strip() or len(filename) > 255 or not filename.isprintable():
         raise ContextError("filename must be 1-255 printable characters")
     if vendor is not None and not isinstance(vendor, str):
@@ -190,6 +189,12 @@ def import_file(store: Store, lab_id: str, actor: str, filename: str, data: byte
                    (digest, filename, len(data), data))
         node = add_node(db, lab_id=lab_id, kind="run", body=body, actor=actor, source_kind="import",
                         source_ref=digest, ref=filename, source_digest=digest)
-        if created and instrument_id is not None:
+        linked = db.execute("SELECT 1 FROM memory_edges WHERE src=? AND kind='uses_instrument'",
+                            (node,)).fetchone() is not None
+        if instrument_id is not None and not linked:
             link(db, node, instrument_node(db, lab_id, instrument_id), "uses_instrument")
-        return get_node(db, node)
+        result = get_node(db, node)
+        if not created and instrument_id is not None and not linked:
+            # The body keeps what was recorded first; the response says the run is now linked.
+            result["linked_instrument"] = instrument_id
+        return result
