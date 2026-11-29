@@ -7,7 +7,7 @@ export type AuthorState = {
 export function draftStatus(
   state: string,
   author: AuthorState,
-  connected: boolean,
+  connected: boolean | undefined,
 ): { text: string; polling: boolean; canRetry: boolean } {
   if (state !== "drafting") return { text: "", polling: false, canRetry: false };
   if (author?.state === "failed") {
@@ -21,10 +21,19 @@ export function draftStatus(
     return { text: "A worker is drafting this procedure.", polling: true, canRetry: false };
   }
   return {
-    text: connected
-      ? "Queued for a drafting worker."
-      : "Queued. No drafting worker has checked in during the last 5 minutes, so this draft will wait until one is running.",
+    // Unknown (the workers answer has not arrived, or failed) is treated as connected.
+    text: connected === false
+      ? "Queued. No drafting worker has checked in during the last 5 minutes, so this draft will wait until one is running."
+      : "Queued for a drafting worker.",
     polling: true,
     canRetry: false,
   };
+}
+
+const FIRST_POLL = 3000;
+const LAST_POLL = 30000;
+
+/** The wait before the next poll: 3 seconds first, then 1.5 times the previous wait, up to 30 seconds. */
+export function nextPollDelay(previous?: number): number {
+  return previous === undefined ? FIRST_POLL : Math.min(LAST_POLL, Math.round(previous * 1.5));
 }

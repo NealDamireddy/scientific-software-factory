@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { draftStatus } from "./draft-status.ts";
+import { draftStatus, nextPollDelay } from "./draft-status.ts";
 
 const none = { text: "", polling: false, canRetry: false };
 
@@ -41,4 +41,18 @@ test("a missing author behaves as queued", () => {
   assert.deepEqual(draftStatus("drafting", null, true),
     { text: "Queued for a drafting worker.", polling: true, canRetry: false });
   assert.equal(draftStatus("drafting", null, false).text.startsWith("Queued. No drafting worker"), true);
+});
+
+test("a queued draft does not claim a missing worker before the answer is known", () => {
+  const queued = { state: "queued", attempts: 0, error: null };
+  const waiting = { text: "Queued for a drafting worker.", polling: true, canRetry: false };
+  assert.deepEqual(draftStatus("drafting", queued, undefined), waiting);
+  assert.deepEqual(draftStatus("drafting", null, undefined), waiting);
+  assert.equal(draftStatus("drafting", queued, false).text.startsWith("Queued. No drafting worker"), true);
+});
+
+test("polling starts at 3 seconds, grows by half each time and stops growing at 30 seconds", () => {
+  const delays = [nextPollDelay()];
+  for (let i = 0; i < 7; i++) delays.push(nextPollDelay(delays[delays.length - 1]));
+  assert.deepEqual(delays, [3000, 4500, 6750, 10125, 15188, 22782, 30000, 30000]);
 });
