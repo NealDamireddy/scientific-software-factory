@@ -148,7 +148,7 @@ uv run --locked labfactory --db "$mdb" memory queue memory-demo-lab
 
 `memory demo` creates `memory-demo-lab` with a steward, one instrument, a released procedure and a maintenance event. `overview` shows what the lab knows per instrument. `queue` lists observed items waiting for a steward.
 
-Other commands take a lab ID and `--by` with the person's name.
+Commands that change memory take `--by` with the person's name. Most also take a lab ID. `promote`, `dismiss` and `retire` take a node ID from `queue` instead.
 
 ```sh
 uv run --locked labfactory --db "$mdb" memory steward memory-demo-lab "Second PI" --by "Demo PI"
@@ -159,7 +159,7 @@ uv run --locked labfactory --db "$mdb" memory promote NODE_ID --by "Demo PI"
 uv run --locked labfactory --db "$mdb" memory dismiss NODE_ID --reason "Duplicate" --by "Demo PI"
 ```
 
-`calibration.json` holds `performed_at`, `performed_by` and a `curve` object, with optional `valid_range` (`min`, `max`, `unit`) and `standard` (`name`, `lot`, `expires`). A steward's `promote` also makes a verified calibration the instrument's current one. Use `memory node NODE_ID` to see a record and its links, `memory convention` for lab conventions, `memory retire` to retire verified memory, `memory reuse RESOURCE PROJECT allow|deny` to record a reuse decision, and `memory backfill` to build memory from orders that existed before the feature. Run `labfactory memory COMMAND --help` for options.
+`calibration.json` holds `performed_at`, `performed_by` and a `curve` object, with optional `valid_range` (`min`, `max`, `unit`) and `standard` (`name`, `lot`, `expires`). A steward's `promote` also makes a verified calibration the instrument's current one. Use `memory node NODE_ID` to see a record and its links, `memory convention` for lab conventions, `memory retire` to retire verified memory, `memory reuse RESOURCE PROJECT allow|deny --note TEXT --by NAME` to record a steward's reuse decision, and `memory backfill` to build memory from orders that existed before the feature. Run `labfactory memory COMMAND --help` for options.
 
 ### Import instrument files
 

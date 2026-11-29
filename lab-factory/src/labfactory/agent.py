@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import asdict
-from functools import wraps
+from functools import partial, wraps
 
 from . import analysis_requests, briefing, offline_app, stage_plot
 from .artifacts import ARTIFACT_EXAMPLES, ArtifactError
@@ -33,12 +33,15 @@ B12_INSTRUCTIONS = (
 )
 
 
-def _return_domain_errors(method):
+_DOMAIN_ERRORS = (NotFound, WorkOrderError, ArtifactError)
+
+
+def _return_domain_errors(method, errors=_DOMAIN_ERRORS):
     @wraps(method)
     def call(*args, **kwargs):
         try:
             return method(*args, **kwargs)
-        except (NotFound, WorkOrderError, ArtifactError, ContextError) as exc:
+        except errors as exc:
             return {"error": str(exc)}
     return call
 
@@ -48,7 +51,7 @@ class AgentTools:
         self._store = store
         self._orders = WorkOrders(store)
 
-    @_return_domain_errors
+    @partial(_return_domain_errors, errors=(*_DOMAIN_ERRORS, ContextError))
     def get_lab_memory(self, lab_id: str, node_id: str = "", kind: str = "") -> dict:
         from . import memory, memory_read
         if node_id:

@@ -53,3 +53,17 @@ def test_kind_filter_newest_first_and_validated(db):
 def test_node_from_another_lab_is_not_found(db):
     node = memory.node_id(LAB, "instrument", "lab", "uvvis-1")
     assert "unknown memory node" in call(db, {"lab_id": "other-lab", "node_id": node})["error"]
+
+
+def test_only_lab_memory_turns_context_errors_into_results(tmp_path, monkeypatch):
+    from labfactory import agent, analysis_requests
+    from labfactory.context import ContextError
+
+    def broken(*args):
+        raise ContextError("bad input")
+    monkeypatch.setattr(analysis_requests, "listing", broken)
+    with Store(tmp_path / "x.db") as store:
+        tools = agent.AgentTools(store)
+        with pytest.raises(ContextError):
+            tools.list_work_orders()
+        assert tools.get_lab_memory("emory-biophys", kind="bogus")["error"].startswith("kind must be one of")

@@ -1,5 +1,6 @@
 import json
 import os
+from uuid import uuid4
 
 import pytest
 from starlette.testclient import TestClient
@@ -8,6 +9,7 @@ from labfactory import memory, memory_reuse
 from labfactory.hosted import application
 from labfactory.hosted_auth import password_hash, token_digest
 from labfactory.store import Store
+from labfactory.workorders import WorkOrders
 
 ORIGIN = "https://localhost"
 PASSWORD = "disposable test reviewer password"
@@ -112,3 +114,19 @@ def test_memory_api_rejects_malformed_fields(lab):
         assert lab.get(f"/api/memory/nodes/{note['id']}", params={"depth": depth}).status_code == 400
     assert lab.get(f"/api/memory/nodes/{note['id']}", params={"depth": "3"}).status_code == 200
     assert lab.post(f"/api/memory/labs/{LAB}/stewards", json={"person": "\x07"}).status_code == 400
+
+
+def test_investigation_waiting_on_steward_is_a_question(client):
+    with Store(os.environ["LABFACTORY_LOCAL_DB"]) as store:
+        demo = memory_reuse.seed_demo(store)
+        title = WorkOrders(store).get(demo["procedure"]).objective
+    assert client.post("/api/login", json={"name": "Ada", "password": PASSWORD}).status_code == 200
+    body = {"project_id": demo["projects"][1], "objective": title, "request_id": str(uuid4()), "choices": {}}
+    res = client.post("/api/investigations", json=body)
+    assert res.status_code == 200
+    result = res.json()
+    assert result["field"] == "procedure" and result["question"].startswith("A lab steward must decide whether")
+    assert [o["id"] for o in result["options"]] == [demo["procedure"], "new"]
+    assert [w["code"] for w in result["needs_decision"][0]["warnings"]] == ["maintenance"]
+    queue = client.get(f"/api/memory/labs/{demo['lab_id']}/queue").json()
+    assert [r["resource_title"] for r in queue["reuse"]] == [title]

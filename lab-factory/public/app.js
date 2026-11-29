@@ -1271,9 +1271,12 @@ function showMemory(labs, lab, overview, queue) {
   const reuse = memoryList("Reuse requests", queue.reuse.map(request => {
     const slot = element("div");
     const item = element("li", undefined, "memory-item");
-    item.append(element("p", request.resource_id + " for project " + request.target_project + ", requested by " + request.requested_by));
+    const origin = request.origin_project_title ? " from " + request.origin_project_title : "";
+    item.append(element("p", (request.resource_title || request.resource_id) + origin + " for " +
+      (request.target_project_title || request.target_project) + ", requested by " + request.requested_by));
+    item.append(element("p", request.resource_id + " · project " + request.target_project, "muted"));
     const warnings = element("ul");
-    for (const warning of request.warnings) warnings.append(element("li", warning.message || warning.code));
+    for (const warning of request.warnings) warnings.append(element("li", warning.detail || warning.code));
     const decide = (decision, label) => button(label, decision === "allow" ? "primary" : "secondary", () => slot.replaceChildren(
       reasonForm("Note for " + decision, "Confirm " + decision, note => act("memory/reuse", {
         resource_id: request.resource_id, project_id: request.target_project, decision, note}, "Reuse " + (decision === "allow" ? "allowed." : "denied.")))));
