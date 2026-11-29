@@ -623,7 +623,8 @@ function modelSearchKey(value) {
 
 function sourceTextForm(source, saved) {
   const details = element("details", undefined, "source-version source-text");
-  details.append(element("summary", source.library_text ? "Revise source text" : "Add source text"));
+  const summary = element("summary", source.library_text ? "Revise source text" : "Add source text");
+  details.append(summary);
   const form = element("form");
   const label = element("label", "Source text");
   const text = element("textarea");
@@ -636,17 +637,21 @@ function sourceTextForm(source, saved) {
   submit.type = "submit";
   form.append(label, text, element("p", "Shared with every lab. Workers can cite it on new procedure work. Paste only text you may share.", "muted"), error, submit);
   details.append(form);
-  let loaded = !source.library_text;
-  // Revising starts from the current text, so nothing can be saved until it has loaded.
-  text.disabled = submit.disabled = !loaded;
+  // Search can omit the text badge when storage is unavailable. Always check on opening.
+  let loaded = false;
+  text.disabled = submit.disabled = true;
   let loading = false;
   details.addEventListener("toggle", async () => {
     if (!details.open || loaded || loading) return;
     loading = true;
+    formError(form, "");
     try {
       const {entries} = await api("library");
       const entry = entries.find(item => item.source_id === source.id);
-      if (entry) text.value = (await api("library/" + encodeURIComponent(entry.id))).text;
+      if (entry) {
+        text.value = (await api("library/" + encodeURIComponent(entry.id))).text;
+        summary.textContent = "Revise source text";
+      }
       loaded = true;
       text.disabled = submit.disabled = false;
     } catch (failure) {
@@ -935,7 +940,9 @@ function showReferenceLibrary(catalog, initial) {
       });
       pin.disabled = true;
       bar.append(typeFilter, count, draftLabel, pin);
-      results.append(bar, sourceGroups(data.findings, canPin ? (source, checked) => {
+      results.append(bar);
+      if (canPin) results.append(element("p", "Creating an order pins the current shared text for each selected source that has it.", "muted"));
+      results.append(sourceGroups(data.findings, canPin ? (source, checked) => {
         if (checked) selected.set(source.id, source.digest);
         else selected.delete(source.id);
         count.textContent = selected.size + (selected.size === 1 ? " source selected" : " sources selected");

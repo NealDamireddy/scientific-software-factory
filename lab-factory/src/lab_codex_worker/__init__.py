@@ -16,6 +16,11 @@ class WorkerResponse:
     cli_version: str | None
 
 
+def worker_environment() -> dict[str, str]:
+    # Keep the local CLI sign-in available without forwarding reviewer or MCP credentials.
+    return {key: os.environ[key] for key in ("PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG") if key in os.environ}
+
+
 def run_worker(
     prompt: str,
     schema_json: str,
@@ -30,8 +35,7 @@ def run_worker(
         work = Path(scratch)
         (work / "schema.json").write_text(schema_json)
         answer = work / "answer.json"
-        # Keep the local CLI sign-in available without forwarding reviewer or MCP credentials.
-        env = {key: os.environ[key] for key in ("PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG") if key in os.environ}
+        env = worker_environment()
         version = None
         if include_version:
             version = subprocess.check_output(["codex", "--version"], text=True, env=env, timeout=10).strip()

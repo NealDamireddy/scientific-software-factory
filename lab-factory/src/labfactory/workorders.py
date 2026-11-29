@@ -39,6 +39,7 @@ class PinnedCitation:
     record_id: str
     revision: int
     document: Document
+    entry_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -141,11 +142,13 @@ class WorkOrders:
         order = self.get(id)
         lab, experiment = self._context_for(order)
         origin, document = CitationIndex(lab, experiment).resolve(document_id)
-        if document.id.startswith(library.PREFIX) and document in library.documents(self.store, order.id):
-            pin = next(p for p in library.pinned(self.store, order.id) if p["document_id"] == document.id)
-            return PinnedCitation("library", pin["source_id"], pin["revision"], document)
         if origin == "lab":
             return PinnedCitation(origin, lab.id, order.lab_revision, document)
+        if document.id.startswith(library.PREFIX):
+            stored, _ = self.store.get_experiment(order.experiment_id, order.experiment_revision)
+            if not any(doc.id == document.id for doc in stored.documents):
+                pin = next(p for p in library.pinned(self.store, order.id) if p["document_id"] == document.id)
+                return PinnedCitation("library", pin["source_id"], pin["revision"], document, pin["entry_id"])
         return PinnedCitation(origin, experiment.id, order.experiment_revision, document)
 
     def _context_for(self, order: WorkOrder) -> tuple[Lab, Experiment]:

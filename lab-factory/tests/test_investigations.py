@@ -500,10 +500,13 @@ def _project_lab(store):
     return store.get_experiment("proj")[0].lab_id
 
 
-def test_new_procedure_pins_shared_text_for_a_matched_source(store, monkeypatch):
-    from labfactory import library, source_drafter
-    monkeypatch.setattr(source_drafter, "available", lambda: True)
+def test_new_procedure_pins_shared_text_for_a_matched_source(store, monkeypatch, tmp_path):
+    from labfactory import library
     from labfactory.workorders import WorkOrders
+    cli = tmp_path / "codex"
+    cli.write_text('#!/bin/sh\n[ "$*" = "login status" ]\n')
+    cli.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
     _project_lab(store)
     entry = library.add(store, "Ana", "Wavelength accuracy is checked with the internal filter.", source_id=CARY_ID)
     resource = _procedure(store, CARY_OBJECTIVE)
@@ -520,17 +523,38 @@ def test_new_procedure_pins_shared_text_for_a_matched_source(store, monkeypatch)
     assert children and all(store.get_experiment(i)[0].documents == () for i in children)
 
 
-def test_pinned_text_without_a_drafter_still_asks_at_once(store, monkeypatch):
-    from labfactory import library, source_drafter
+@pytest.mark.parametrize("installed", [False, True], ids=["missing-cli", "signed-out-cli"])
+def test_library_only_request_can_be_answered_without_a_signed_in_drafter(store, monkeypatch, tmp_path, installed):
+    from labfactory import first_draft, library
     from labfactory.workorders import WorkOrders
-    monkeypatch.setattr(source_drafter, "available", lambda: False)
-    _project_lab(store)
-    entry = library.add(store, "Ana", "Wavelength accuracy is checked with the internal filter.", source_id=CARY_ID)
-    resource = _procedure(store, CARY_OBJECTIVE)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    if installed:
+        cli = tmp_path / "codex"
+        cli.write_text('#!/bin/sh\n[ "$*" = "login status" ] && exit 1\nexit 0\n')
+        cli.chmod(0o755)
+    lab_id = _project_lab(store)
+    partial = "Wavelength accuracy is checked with the internal filter."
+    entry = library.add(store, "Ana", partial, source_id=CARY_ID)
+    req = request("proj", CARY_OBJECTIVE, kind="procedure")
+    result = investigations.resolve(store, "R", req)
+    assert investigations.resolve(store, "R", req) == result
+    resource, = result["resources"]
     assert resource["status"] == "needs_input"
     assert [item["entry_id"] for item in resource["library"]] == [entry["id"]]
-    _, experiment = WorkOrders(store).pinned_context(resource["id"])
-    assert experiment.documents[0].id == "library:" + CARY_ID
+    assert store.connection.execute("SELECT COUNT(*) FROM procedure_author_jobs").fetchone()[0] == 0
+
+    order_id = resource["id"]
+    detail = first_draft.detail(store, order_id)
+    source = next(s for s in detail["suggested_sources"] if s["id"] == CARY_ID)
+    passage = "Record the wavelength accuracy result."
+    answer = {"request_id": "reply", "source_id": source["id"], "title": source["title"], "text": passage}
+    successor = first_draft.answer(store, "R", order_id, answer)
+    assert successor["state"] == "in_review"
+    assert first_draft.answer(store, "R", order_id, answer) == successor
+    combined = library.visible(store, lab_id)[CARY_ID]
+    assert library.get(store, combined["id"])["text"] == partial + "\n\n" + passage
+    _, original = WorkOrders(store).pinned_context(order_id)
+    assert original.documents[0].text == partial
 
 
 def test_real_documents_still_go_to_the_drafter_when_none_is_available(store, monkeypatch):
