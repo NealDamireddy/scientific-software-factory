@@ -127,6 +127,7 @@ def test_queue_lists_observed_and_pending_reuse(store, lab):
     ids = [n["id"] for n in found["observed"]]
     assert note["id"] in ids and older["id"] in ids and done["id"] not in ids
     assert all(n["label"] == memory.UNVERIFIED_LABEL for n in found["observed"])
+    assert [n["id"] for n in found["verified"]] == [done["id"]]
     (request,) = found["reuse"]
     assert (request["resource_id"], request["target_project"], request["requested_by"]) == (lab.order, lab.b, "Reviewer")
     assert [w["code"] for w in request["warnings"]] == ["instrument_changed"]

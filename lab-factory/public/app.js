@@ -92,7 +92,7 @@ async function api(path, options = {}) {
     showSignin();
     notify("Your session expired. Sign in again.", true);
   }
-  if (!response.ok) throw new Error(data.error || "Request failed (HTTP " + response.status + ").");
+  if (!response.ok) throw Object.assign(new Error(data.error || "Request failed (HTTP " + response.status + ")."), {status: response.status});
   return data;
 }
 
@@ -1174,6 +1174,128 @@ function copyButton(value, label) {
   });
 }
 
+function memoryText(node) {
+  const body = node.body || {};
+  return body.text || [node.kind, ...Object.values(body).filter(value => typeof value === "string")].join(" · ");
+}
+
+function memoryFailure(error) {
+  notify(error.status === 403 ? "Only a lab steward can do this." : error.message, true);
+}
+
+// A small inline form that collects a required reason or note before posting.
+function reasonForm(label, submitLabel, action) {
+  const form = element("form", undefined, "inline-form");
+  const input = element("input");
+  input.name = "reason"; input.required = true; input.maxLength = 4000;
+  input.setAttribute("aria-label", label);
+  const submit = element("button", submitLabel, "primary");
+  submit.type = "submit";
+  form.append(input, submit);
+  handleForm(form, async (fields) => {
+    try { await action(String(fields.get("reason")).trim()); } catch (error) { memoryFailure(error); }
+  });
+  return form;
+}
+
+function memoryItem(node, ...controls) {
+  const item = element("li", undefined, "memory-item");
+  item.append(element("p", memoryText(node)));
+  if (node.label) item.append(element("p", node.label, "muted"));
+  const bar = element("div", undefined, "page-actions");
+  bar.append(...controls);
+  item.append(bar);
+  return item;
+}
+
+function memoryList(title, items, empty) {
+  const section = panel(title);
+  section.setAttribute("aria-label", title);
+  const body = element("div", undefined, "panel-body");
+  const list = element("ul", undefined, "memory-list");
+  list.append(...items);
+  body.append(items.length ? list : element("p", empty, "muted"));
+  section.append(body);
+  return {section, body};
+}
+
+function showMemory(labs, lab, overview, queue) {
+  const mainHeading = heading("Lab memory", refreshButton());
+  if (!lab) {
+    workspace.replaceChildren(mainHeading, element("p", "Register a lab in Lab context first.", "muted"));
+    return;
+  }
+  const picker = element("select");
+  picker.id = "memory-lab";
+  for (const entry of labs) {
+    const option = element("option", entry.name || entry.id);
+    option.value = entry.id;
+    option.selected = entry.id === lab;
+    picker.append(option);
+  }
+  picker.addEventListener("change", () => { location.hash = "#memory?lab=" + encodeURIComponent(picker.value); });
+  const pickerLabel = element("label", "Lab");
+  pickerLabel.htmlFor = picker.id;
+  const act = async (path, payload, message) => {
+    try {
+      await post(path, payload);
+      await navigate();
+      notify(message);
+    } catch (error) { memoryFailure(error); }
+  };
+  const node = id => "memory/nodes/" + encodeURIComponent(id);
+  const sections = [];
+
+  const people = memoryList("Stewards", overview.stewards.map(person => element("li", person)), "No stewards yet. The first steward added can then review items.");
+  const steward = element("form", undefined, "inline-form");
+  const person = element("input");
+  person.name = "person"; person.required = true; person.setAttribute("aria-label", "Steward name");
+  const add = element("button", "Add steward", "primary");
+  add.type = "submit";
+  steward.append(person, add);
+  handleForm(steward, fields => act("memory/labs/" + encodeURIComponent(lab) + "/stewards",
+    {person: String(fields.get("person")).trim()}, "Steward added."));
+  people.body.append(steward);
+  sections.push(people.section);
+
+  const observed = memoryList("Observed items", queue.observed.map(entry => {
+    const slot = element("div");
+    return memoryItem(entry,
+      button("Verify", "primary", () => act(node(entry.id) + "/promote", {}, "Item verified.")),
+      button("Dismiss", "secondary", () => slot.replaceChildren(reasonForm("Reason for dismissing", "Confirm dismiss",
+        reason => act(node(entry.id) + "/dismiss", {reason}, "Item dismissed.")))),
+      slot);
+  }), "Nothing is waiting for review.");
+  sections.push(observed.section);
+
+  const reuse = memoryList("Reuse requests", queue.reuse.map(request => {
+    const slot = element("div");
+    const item = element("li", undefined, "memory-item");
+    item.append(element("p", request.resource_id + " for project " + request.target_project + ", requested by " + request.requested_by));
+    const warnings = element("ul");
+    for (const warning of request.warnings) warnings.append(element("li", warning.message || warning.code));
+    const decide = (decision, label) => button(label, decision === "allow" ? "primary" : "secondary", () => slot.replaceChildren(
+      reasonForm("Note for " + decision, "Confirm " + decision, note => act("memory/reuse", {
+        resource_id: request.resource_id, project_id: request.target_project, decision, note}, "Reuse " + (decision === "allow" ? "allowed." : "denied.")))));
+    const bar = element("div", undefined, "page-actions");
+    bar.append(decide("allow", "Allow"), decide("deny", "Deny"));
+    item.append(warnings, bar, slot);
+    return item;
+  }), "No pending reuse requests.");
+  sections.push(reuse.section);
+
+  const verified = memoryList("Verified items", queue.verified.map(entry => {
+    const slot = element("div");
+    return memoryItem(entry, button("Retire", "secondary", () => slot.replaceChildren(reasonForm("Reason for retiring", "Confirm retire",
+      reason => act(node(entry.id) + "/retire", {reason}, "Item retired.")))), slot);
+  }), "No verified items yet.");
+  sections.push(verified.section);
+
+  const top = element("div", undefined, "page-actions");
+  top.append(pickerLabel, picker);
+  workspace.replaceChildren(mainHeading, top, ...sections);
+}
+
 function showAgents() {
   const endpoint = location.origin + "/mcp";
   const cmd = "codex mcp add lab-factory --url " + endpoint + " --bearer-token-env-var LAB_FACTORY_AGENT_TOKEN";
@@ -1196,7 +1318,7 @@ async function navigate() {
   const hash = location.hash.slice(1);
   const route = hash.split("?")[0];
   const isOrder = hash.startsWith("order/");
-  const tab = route === "analysis/new" ? "analysis" : ["context","agents","b12","honey","references","analysis"].includes(route) ? route : "orders";
+  const tab = route === "analysis/new" ? "analysis" : ["context","memory","agents","b12","honey","references","analysis"].includes(route) ? route : "orders";
   function selectTab(active) {
     for (const link of byId("nav").querySelectorAll("a")) {
       if (link.dataset.tab === active) link.setAttribute("aria-current", "page");
@@ -1205,7 +1327,7 @@ async function navigate() {
   }
   selectTab(tab);
   notify("");
-  const page = {orders:"Work orders",context:"Lab context",agents:"Agent access",b12:"Vitamin B12 analysis",honey:"Honey moisture analysis",analysis:"Analysis workspace",references:"Reference library"}[tab];
+  const page = {orders:"Work orders",context:"Lab context",memory:"Lab memory",agents:"Agent access",b12:"Vitamin B12 analysis",honey:"Honey moisture analysis",analysis:"Analysis workspace",references:"Reference library"}[tab];
   document.title = page + " · Lab Factory";
   workspace.setAttribute("aria-busy","true");
   try {
@@ -1250,6 +1372,13 @@ async function navigate() {
       workspace.replaceChildren(element("p", "Opening the reference library…", "muted"));
       const catalog = await api("references");
       if (generation === request) showReferenceLibrary(catalog, new URLSearchParams(hash.slice("references?".length)));
+    } else if (tab === "memory") {
+      workspace.replaceChildren(element("p", "Loading lab memory…", "muted"));
+      const labs = (await api("research-projects")).labs;
+      const lab = new URLSearchParams(hash.split("?")[1]).get("lab") || (labs[0] && labs[0].id);
+      const [overview, queue] = lab ? await Promise.all([api("memory/labs/" + encodeURIComponent(lab)),
+        api("memory/labs/" + encodeURIComponent(lab) + "/queue")]) : [null, null];
+      if (generation === request) showMemory(labs, lab, overview, queue);
     } else if (tab === "context") showContext();
     else showAgents();
   } catch (error) {

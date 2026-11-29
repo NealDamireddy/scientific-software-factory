@@ -250,3 +250,8 @@ dialog::backdrop {background:#0e241a82}
 :host .brand,:host #portal-label {display:none}
 :host .mast-inner {flex-wrap:wrap;padding-block:10px}
 :host main {padding-top:16px}
+.memory-list {list-style:none;margin:0;padding:0}
+.memory-item {padding:12px 0;border-top:1px solid var(--line, #d8dde3)}
+.memory-item:first-child {border-top:0}
+.inline-form {display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.panel-body .inline-form .primary {margin-top:0}

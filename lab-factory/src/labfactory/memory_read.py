@@ -98,6 +98,8 @@ def queue(store: Store, lab_id: str) -> dict:
     with store.read_transaction() as db:
         observed = _nodes(db, f"SELECT n.id FROM memory_nodes n WHERE n.lab_id=? AND n.kind IN ({marks}) "
                               f"AND {_STATUS}='observed' {_NEWEST}", (lab_id, *PROMOTABLE))
+        verified = _nodes(db, f"SELECT n.id FROM memory_nodes n WHERE n.lab_id=? AND n.kind IN ({marks}) "
+                              f"AND {_STATUS}='verified' {_NEWEST}", (lab_id, *PROMOTABLE))
         reuse = []
         for row in db.execute("SELECT resource_id, target_project, requested_by FROM memory_reuse_requests "
                               "ORDER BY at, rowid").fetchall():
@@ -111,4 +113,4 @@ def queue(store: Store, lab_id: str) -> dict:
             if memory_reuse.reuse_state(db, row["resource_id"], row["target_project"], warnings) == "needs_decision":
                 reuse.append({"resource_id": row["resource_id"], "target_project": row["target_project"],
                               "requested_by": row["requested_by"], "warnings": warnings})
-        return {"observed": observed, "reuse": reuse}
+        return {"observed": observed, "verified": verified, "reuse": reuse}
