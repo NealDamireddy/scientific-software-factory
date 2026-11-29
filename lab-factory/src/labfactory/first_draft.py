@@ -71,9 +71,21 @@ def detail(store, order_id):
         sources = procedure_drafts.review_passages(lab, exp, {"steps": [{"evidence": evidence}]})
     assessment = store.connection.execute("SELECT plan,input_kind FROM procedure_decision_evidence WHERE work_order_id=?",
                                           (order_id,)).fetchone()
+    input_kind = assessment["input_kind"] if assessment else None
+    if assessment is None:
+        method_gap = row["question_step"] is not None or not (exp.documents or lab.documents)
+    else:
+        method_gap = input_kind == "missing_method_detail"
+    references = (briefing.load(store, order_id) or {}).get("reference_library") or {}
+    findings = references.get("findings", [])
+    if question and method_gap:
+        # Keep library pointers out of the submitted artifact and subsequent independent assessments.
+        if findings and not any(f["locator"] in question and f["title"] in question for f in findings):
+            source = findings[0]
+            question += f" A possible source for the passage is {source['title']} ({source['locator']})."
     return {
         "decision_evidence": json.loads(assessment["plan"]) if assessment and assessment["plan"] else [],
-        "input_kind": assessment["input_kind"] if assessment else None,
+        "input_kind": input_kind,
         "documents": [{"id": d.id, "title": d.title, "kind": d.kind} for d in (*exp.documents, *lab.documents)],
         "order": asdict(order), "state": state, "question": question,
         "question_step": None if row["question_step"] is None else row["question_step"] + 1,
@@ -81,8 +93,7 @@ def detail(store, order_id):
         "submission": asdict(submission) if submission else None,
         "sources": sources,
         "suggested_sources": [{"id": f["id"], "title": f["title"], "locator": f["locator"]}
-                              for f in ((briefing.load(store, order_id) or {}).get("reference_library") or {})
-                              .get("findings", [])],
+                              for f in findings],
     }
 
 
@@ -113,11 +124,11 @@ def _compile(store, order, actor, data, fingerprint, document_id, *, previous_pl
     orders = WorkOrders(store)
     lab, experiment = orders.pinned_context(order.id)
     documents = (*lab.documents, *experiment.documents)
-    only_pinned_text = all(doc.id.startswith(library.PREFIX) for doc in documents)
-    # Pinned library text alone does not justify a drafter that cannot run: keep the immediate question.
-    if (document_id is None and documents and not method_drafter.applicable_methods(lab, experiment)
-            and (not only_pinned_text or source_drafter.available())):
-        return _register_author(store, order, actor, data, fingerprint)
+    if document_id is None and documents and not method_drafter.applicable_methods(lab, experiment):
+        # The stored experiment excludes added library pins, including when native IDs use the same prefix.
+        stored, _ = store.get_experiment(order.experiment_id, order.experiment_revision)
+        if lab.documents or stored.documents or source_drafter.available():
+            return _register_author(store, order, actor, data, fingerprint)
     method, question = method_drafter.select_method(lab, experiment, document_id)
     plan = []
     if method:

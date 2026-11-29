@@ -88,6 +88,42 @@ def test_order_without_a_briefing_is_unchanged(store, monkeypatch):
     assert "briefing" not in seen["generate"]
 
 
+def test_immediate_method_question_shows_a_library_pointer(store):
+    project = investigations.register(store, "Optics")["id"]
+    request = {"request_id": str(uuid4()), "project_id": project, "choices": {"kind": "procedure"},
+               "objective": "Check wavelength accuracy on the Agilent Cary 60"}
+    resource, = investigations.resolve(store, "Reviewer", request)["resources"]
+    detail = first_draft.detail(store, resource["id"])
+    pointer = resource["briefing"]["references"][0]
+    assert detail["state"] == "needs_input"
+    assert pointer["title"] in detail["question"] and pointer["locator"] in detail["question"]
+    assert detail["documents"] == detail["sources"] == []
+    assert pointer["title"] not in detail["submission"]["artifact"]["needs_input"]
+
+
+@pytest.mark.parametrize("kind", ["missing_method_detail", "researcher_choice"])
+def test_prescreened_question_shows_pointer_only_for_missing_method(store, monkeypatch, kind):
+    order = _start(store)
+    briefing.save(store, order, BRIEF)
+    question = "Which wavelength does the method prescribe?" if kind == "missing_method_detail" else "Which cohort?"
+
+    def prepare(lab, exp, context, timeout):
+        assert "briefing" not in context
+        return [{"index": 1, "search": "study design", "finding": "Input required.", "status": kind,
+                 "question": question, "goal_quote": "", "hits": [], "evidence": []}]
+
+    monkeypatch.setattr(source_drafter.decision_evidence, "prepare", prepare)
+    pending = first_draft.detail(store, order)
+    detail = source_drafter.complete(lambda op, write=False: op(store), pending)
+    assert detail["submission"]["artifact"] == {"needs_input": question}
+    assert detail["decision_evidence"][0]["question"] == question
+    if kind == "missing_method_detail":
+        pointer = BRIEF["reference_library"]["findings"][0]
+        assert pointer["title"] in detail["question"] and pointer["locator"] in detail["question"]
+    else:
+        assert detail["question"] == question
+
+
 def test_follow_up_order_keeps_the_briefing(store):
     _start(store)
     first = procedure_drafts.create(store, "glass-filters", "Reviewer")

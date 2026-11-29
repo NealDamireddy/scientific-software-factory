@@ -166,6 +166,36 @@ def test_new_app_gets_result_skills_in_its_pinned_context(store):
     assert resource["briefing"]["skills"][0]["id"] == "calibration"
 
 
+@pytest.mark.parametrize(("objective", "prefix"), [
+    ("Check wavelength accuracy", analysis_requests.APP_PREFIX),
+    ("Check wavelength accuracy using a drift plot", analysis_requests.PLOT_PREFIX),
+])
+def test_app_briefing_uses_selected_lab_and_experiment_revisions(
+        store, uvvis_lab_dict, b12_experiment_dict, objective, prefix):
+    from labfactory.context import experiment_from_dict, lab_from_dict
+
+    instrument = uvvis_lab_dict["instruments"][0]
+    instrument["model"] = "Agilent Cary 60"
+    store.put_lab(lab_from_dict(uvvis_lab_dict))
+    project = experiment_from_dict(b12_experiment_dict)
+    store.put_experiment(project)
+    instrument.update(id="replacement", model="GENESYS 150 UV-Vis")
+    store.put_lab(lab_from_dict(uvvis_lab_dict))
+    store.put_experiment(experiment_from_dict({**b12_experiment_dict, "instrument_ids": ["replacement"]}))
+
+    selection = {"experiment_id": project.id, "experiment_revision": 1, "lab_revision": 1,
+                 "experiment_document_ids": [], "lab_document_ids": []}
+    req = {**request(project.id, objective, kind="app", data="new"), "analysis_sources": selection}
+    resource, = investigations.resolve(store, "Reviewer", req)["resources"]
+    assert resource["id"].startswith(prefix)
+    context, = analysis_requests.detail(store, resource["id"])["contexts"]
+    assert context["lab"]["instruments"][0]["model"] == "Agilent Cary 60"
+    library = context["briefing"]["reference_library"]
+    assert library["instrument"]["id"] == "agilent-cary-60"
+    assert "agilent-cary-60-user-guide" in [source["id"] for source in library["findings"]]
+    assert resource["briefing"] == briefing.summary(context["briefing"])
+
+
 def test_reused_resources_carry_no_briefing(store):
     p = investigations.register(store, "References")["id"]
     upload(store, p, "Tuesday-a.csv")
@@ -527,12 +557,13 @@ def test_library_only_request_can_be_answered_without_a_signed_in_drafter(store,
     assert original.documents[0].text == partial
 
 
-def test_real_documents_still_go_to_the_drafter_when_none_is_available(store, monkeypatch):
+@pytest.mark.parametrize("document_id", ["method-1", "library:my-own-note"])
+def test_real_documents_still_go_to_the_drafter_when_none_is_available(store, monkeypatch, document_id):
     from labfactory import first_draft, procedure_drafts, source_drafter
     monkeypatch.setattr(source_drafter, "available", lambda: False)
-    lab_id = _project_lab(store)
+    _project_lab(store)
     experiment, _ = store.get_experiment("proj")
-    doc = Document("method-1", "note", "Own notes", "me", "Some prose that is not a method.")
+    doc = Document(document_id, "note", "Own notes", "me", "Some prose that is not a method.")
     store.put_experiment(replace(experiment, documents=(doc,)), allow_unassigned=True)
     order = procedure_drafts.create(store, "proj", "R")
     data = {"request_id": "r1"}
@@ -645,3 +676,65 @@ def test_new_app_never_pins_library_text(store):
     resource = result["resources"][-1]
     assert "library" not in resource
     assert not any("document_id" in r for r in resource.get("briefing", {}).get("references", []))
+
+
+@pytest.mark.parametrize("worker", [False, True], ids=["automatic", "worker"])
+def test_full_blob_retries_investigation_without_optional_pins(tmp_path, monkeypatch, worker):
+    import sqlite3
+    from contextlib import closing
+    from labfactory import blob_storage, library, source_drafter
+
+    # Small SQLite pages exercise the real page limit without a large seeded database.
+    path = tmp_path / "small-pages.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA page_size=512")
+        db.execute("VACUUM")
+
+    def seed(store):
+        _project_lab(store)
+        library.add(store, "R", "Instrument worksheet.", source_id=CARY_ID)
+        for number in range(3):
+            library.add(store, "R", "Signed worksheet.", title=f"Wavelength accuracy {number} " + "x" * 180)
+
+    _, initial = blob_storage._mutate(path.read_bytes(), seed, True)
+    objective = ("Ask a worker to draft a procedure. " if worker else "") + CARY_OBJECTIVE
+    req = request("proj", objective, kind="procedure")
+    monkeypatch.setattr(source_drafter, "available", lambda: True)
+
+    def create(store):
+        return investigations.resolve(store, "R", req)
+
+    full, with_pins = blob_storage._mutate(initial, create, True)
+    assert full["resources"][0]["library"]
+    _, required_only = blob_storage._mutate(initial, create, True, omit_optional_writes=True)
+    assert len(required_only) < len(with_pins)
+    monkeypatch.setattr(blob_storage, "MAX_BYTES", len(required_only))
+    result, saved = blob_storage._mutate(initial, create, True)
+    resource, = result["resources"]
+    assert "library" not in resource
+    assert resource["status"] == ("open" if worker else "needs_input")
+    assert resource["briefing"]["references"]
+    assert all("document_id" not in item for item in resource["briefing"]["references"])
+
+    def verify(store):
+        assert store.connection.execute("SELECT count(*) FROM work_orders").fetchone()[0] == 1
+        assert store.connection.execute("SELECT count(*) FROM procedure_author_jobs").fetchone()[0] == 0
+        assert library.pinned(store, resource["id"]) == []
+        assert briefing.summary(briefing.load(store, resource["id"])) == resource["briefing"]
+        return create(store)
+
+    cached, writeback = blob_storage._mutate(saved, verify, True)
+    assert cached == result
+    assert writeback is None
+
+    # Removing one more page prevents the mandatory investigation records from fitting.
+    monkeypatch.setattr(blob_storage, "MAX_BYTES", len(required_only) - 512)
+    attempts = []
+    def too_large(store):
+        attempts.append(store.omit_optional_writes)
+        return create(store)
+
+    with pytest.raises(sqlite3.OperationalError) as error:
+        blob_storage._mutate(initial, too_large, True)
+    assert error.value.sqlite_errorcode == sqlite3.SQLITE_FULL
+    assert attempts == [False, True]

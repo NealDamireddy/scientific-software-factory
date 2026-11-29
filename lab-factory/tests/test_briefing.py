@@ -2,7 +2,7 @@ import json
 import pytest
 
 from labfactory import briefing, references
-from labfactory.context import ContextError, Experiment, Instrument, Lab
+from labfactory.context import ContextError, Experiment, Lab
 from labfactory.workorders import WorkOrders
 
 
@@ -11,13 +11,27 @@ def skill(key, stage=None, text="Check the range."):
             **({"stage": stage} if stage else {})}
 
 
-CARY = Instrument("uv-1", "Bench spectrophotometer", "Agilent Cary 60", "1.0", (), ())
+CARY = "Bench spectrophotometer Agilent Cary 60"
 
 
 def test_model_for_recognises_exactly_one_catalog_model():
     assert references.model_for("Verify wavelength on the Agilent Cary 60 before the run") == "agilent-cary-60"
     assert references.model_for("Measure absorbance at 550 nm") is None
     assert references.model_for("Compare the Agilent Cary 60 with the Agilent 7890B") is None
+
+
+@pytest.mark.parametrize(("name", "model"), [
+    ("UV5 Nano", "mettler-toledo-uv5nano"),
+    ("METTLER TOLEDO UV5 Bio", "mettler-toledo-uv5bio"),
+    ("Hach 2100Q IS", "hach-2100qis"),
+])
+def test_specific_alias_scopes_the_briefing(name, model):
+    found = briefing.find_references(f"Check the calibration of {name}", [])
+    assert found["instrument"]["id"] == model
+
+
+def test_overlapping_aliases_still_match_separate_mentions():
+    assert references.model_for("Compare UV5 Nano and UV5") is None
 
 
 def test_pin_accepts_missing_skills_and_wraps_invalid_ones():
@@ -52,6 +66,14 @@ def test_find_references_scopes_to_the_single_named_or_assigned_model():
 def test_find_references_without_a_model_searches_all_instruments():
     found = briefing.find_references("Determine moisture in honey by refractometry", [])
     assert found["instrument"] is None and found["findings"]
+
+
+def test_multi_model_objective_keeps_both_manuals_with_one_assigned_instrument():
+    objective = "Compare wavelength accuracy on Agilent Cary 60 and GENESYS 150"
+    found = briefing.find_references(objective, [CARY])
+    assert found["instrument"] is None
+    assert {"agilent-cary-60-user-guide", "thermo-genesys-family-user-guide"} <= {
+        item["id"] for item in found["findings"]}
 
 
 def test_long_objective_is_truncated_not_rejected():

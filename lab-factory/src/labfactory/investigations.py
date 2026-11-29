@@ -4,7 +4,8 @@ import json
 import re
 from uuid import UUID
 
-from . import analysis_requests, briefing, experiment_catalog, first_draft, procedure_drafts, research_experiments, tabular_service
+from . import (analysis_context, analysis_requests, briefing, experiment_catalog, first_draft,
+               procedure_drafts, research_experiments, tabular_service)
 from . import library as texts
 from .context import ContextError, Experiment, Lab, canonical_digest, canonical_json, to_dict
 from .store import NotFound
@@ -531,21 +532,20 @@ def resolve(store, actor, data):
         if "procedure" in picked and "procedure" not in kinds:
             selected.append(dict(picked["procedure"], reused=True))
         child = None
-        created = None
         for category in kinds:
             if category in picked:
                 selected.append(dict(picked[category], reused=True))
                 continue
-            if created is None:
-                lab, lab_revision = store.lab_for_experiment(root)
-                created = lab, lab_revision, [lab.instrument(instrument_id) for instrument_id in root.instrument_ids]
-            lab, lab_revision, instruments = created
             if category == "procedure":
                 child = "investigation-" + key
                 store.put_experiment(replace(root, id=child, title=objective, goal=objective), allow_unassigned=True)
-                brief = briefing.build("procedure", skills, objective, instruments)
+                lab, _ = store.lab_for_experiment(root)
+                labels = [f"{i.name} {i.model}" for i in lab.instruments if i.id in root.instrument_ids]
+                brief = briefing.build("procedure", skills, objective, labels)
                 entries = _library_entries(store, lab.id, brief, objective,
                                            {doc.id for doc in (*lab.documents, *root.documents)})
+                if entries and not store.include_optional_write():
+                    entries = []
                 if worker_draft:
                     order = procedure_drafts.create(store, child, actor)
                     texts.pin(store, order.id, entries)
@@ -564,10 +564,13 @@ def resolve(store, actor, data):
                 if pinned:
                     selected[-1]["library"] = pinned
             else:
-                selection = sources if sources is not None else {
-                    "experiment_id": project, "experiment_revision": rev.number, "lab_revision": lab_revision.number,
-                    "experiment_document_ids": [doc.id for doc in root.documents],
-                    "lab_document_ids": [doc.id for doc in lab.documents if _terms(doc.title) & _terms(objective)]}
+                selection = sources
+                if selection is None:
+                    lab, lab_revision = store.lab_for_experiment(root)
+                    selection = {
+                        "experiment_id": project, "experiment_revision": rev.number, "lab_revision": lab_revision.number,
+                        "experiment_document_ids": [doc.id for doc in root.documents],
+                        "lab_document_ids": [doc.id for doc in lab.documents if _terms(doc.title) & _terms(objective)]}
                 req = {"project": selection,
                        "objective": objective, "request_id": key}
                 procedure = None
@@ -577,8 +580,12 @@ def resolve(store, actor, data):
                     procedure["instructions"] = render_artifact("procedure", release.artifact)
                 prefix = (analysis_requests.PLOT_PREFIX if re.search(r"\b(?:stage drift|drift plot)\b", objective, re.I)
                           else analysis_requests.APP_PREFIX)
-                brief = briefing.build("app", skills, objective, instruments)
-                app = analysis_requests.create(store, actor, req, prefix, datasets=datasets, procedure=procedure, briefing=brief)
+                snapshot = analysis_context.snapshot(
+                    store, selection, include_project_documents=prefix == analysis_requests.APP_PREFIX)
+                labels = [f"{i['name']} {i['model']}" for i in snapshot["lab"]["instruments"]]
+                brief = briefing.build("app", skills, objective, labels)
+                app = analysis_requests.create(store, actor, req, prefix, datasets=datasets, procedure=procedure,
+                                               briefing=brief, project_snapshot=snapshot)
                 selected.append(dict(kind=category, id=app["id"], title=objective, status="open", reused=False))
                 if brief:
                     selected[-1]["briefing"] = briefing.summary(brief)
