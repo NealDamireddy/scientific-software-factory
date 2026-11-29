@@ -208,9 +208,9 @@ function AttachFromProject({items, save}: {items: Resource[]; save: SaveMetadata
   </details>;
 }
 
-function ExperimentRecord({experiment, inventory, open, onAddWork, save, refresh}: {
+function ExperimentRecord({experiment, inventory, open, onAddWork, save, reload}: {
   experiment: Experiment; inventory: Inventory; open: RecordProps["open"]; onAddWork: RecordProps["onAddWork"]; save: SaveMetadata;
-  refresh: () => void;
+  reload: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const request = experiment.requests[0];
@@ -238,7 +238,7 @@ function ExperimentRecord({experiment, inventory, open, onAddWork, save, refresh
         // Keyed by the first order so the card stays open when a revision changes the current id.
         return <ResourceItem key={item.previous_orders?.[0] ?? item.id}
         item={agentBriefing ? {...item, briefing: agentBriefing} : item}
-        projectId={experiment.project_id} experimentId={experiment.id} open={open} onDraftChange={refresh}
+        projectId={experiment.project_id} experimentId={experiment.id} open={open} onDraftChange={reload}
         objective={experiment.question}
         usedIn={inventory.experiments.filter(e => e.id !== experiment.id && e.resources.some(r => r.id === item.id))}
         showByDefault={defaultWork?.some(r => resourceIds(item).includes(r.id))}/>;
@@ -256,7 +256,7 @@ function ExperimentRecord({experiment, inventory, open, onAddWork, save, refresh
 }
 
 export function ProjectInvestigations({ projectId, active, open, compose, onAddWork, onChange, simulatedExperiments }: RecordProps) {
-  const {data, error, refresh} = useRead<Inventory>("research-projects?project=" + encodeURIComponent(projectId));
+  const {data, error, refresh, reload} = useRead<Inventory>("research-projects?project=" + encodeURIComponent(projectId));
   async function save(fields: Record<string,string>) {
     const endpoint = active ? "research-experiments/" + encodeURIComponent(active) : "research-projects";
     await researchRequest(endpoint, {project_id:projectId, ...fields});
@@ -268,7 +268,7 @@ export function ProjectInvestigations({ projectId, active, open, compose, onAddW
     <Notice error={error}/>
     {!data && !error && <p role="status">Loading project records…</p>}
     {data && (active ? (experiment ?
-      <ExperimentRecord key={experiment.id} experiment={experiment} inventory={data} open={open} onAddWork={onAddWork} save={save} refresh={refresh}/> :
+      <ExperimentRecord key={experiment.id} experiment={experiment} inventory={data} open={open} onAddWork={onAddWork} save={save} reload={reload}/> :
       <p>That experiment is unavailable in this project.</p>) : <>
       <RecordNote section="hypothesis" value={data.hypothesis} save={save}/>
       <section className="project-record-section">
@@ -287,7 +287,7 @@ export function ProjectInvestigations({ projectId, active, open, compose, onAddW
       <div className="ws-sectionhead project-materials-heading"><h2>Project resources</h2>
         <a className="ws-button" href={"#analysis/new?project=" + encodeURIComponent(projectId)}><Upload size={16} aria-hidden/>Upload project readings</a></div>
       <details className="project-disclosure"><summary><Files size={19} aria-hidden/>Data, procedures and apps ({data.resources.length})<ChevronRight className="project-chevron" size={16} aria-hidden/></summary>
-        {data.resources.length === 0 ? <p>No saved resources yet.</p> : data.resources.map(item => <ResourceItem key={item.previous_orders?.[0] ?? item.id} item={item} projectId={projectId} open={open} onDraftChange={refresh}
+        {data.resources.length === 0 ? <p>No saved resources yet.</p> : data.resources.map(item => <ResourceItem key={item.previous_orders?.[0] ?? item.id} item={item} projectId={projectId} open={open} onDraftChange={reload}
           usedIn={data.experiments.filter(e => e.resources.some(r => r.id === item.id))}/>)}
       </details>
       <details className="project-disclosure"><summary><BookOpen size={19} aria-hidden/>Registered lab context<ChevronRight className="project-chevron" size={16} aria-hidden/></summary>

@@ -31,9 +31,15 @@ export function useRead<T>(path: string | undefined, pending?: (value:T) => bool
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
+  // Set by `reload` so the next fetch keeps the current data on screen until the response arrives.
+  const keepData = useRef(false);
   useEffect(() => {
-    setData(undefined);
-    setError("");
+    const keep = keepData.current;
+    keepData.current = false;
+    if (!keep) {
+      setData(undefined);
+      setError("");
+    }
     if (!path) return;
     const requestPath = path;
     const controller = new AbortController();
@@ -43,6 +49,7 @@ export function useRead<T>(path: string | undefined, pending?: (value:T) => bool
         const value = await researchRequest<T>(requestPath, undefined, controller.signal);
         if (controller.signal.aborted) return;
         setData(value);
+        if (keep) setError("");
         if (pending?.(value)) timer = setTimeout(read, 3000);
       } catch (failure) {
         if (!controller.signal.aborted) setError(message(failure));
@@ -51,7 +58,11 @@ export function useRead<T>(path: string | undefined, pending?: (value:T) => bool
     void read();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [path, version, pending]);
-  return { data, error, refresh: () => setVersion((v) => v + 1) };
+  return {
+    data, error,
+    refresh: () => setVersion((v) => v + 1),
+    reload: () => { keepData.current = true; setVersion((v) => v + 1); },
+  };
 }
 
 export function Notice({ error }: { error: string }) {
