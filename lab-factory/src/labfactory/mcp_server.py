@@ -35,5 +35,23 @@ def build_server(db_path: str) -> FastMCP:
         with Store(db_path) as store:
             return AgentTools(store).submit_artifact(work_order_id, worker, artifact, claim_id)
 
+    @server.tool()
+    def claim_procedure_draft(worker: str) -> dict:
+        """Lease the oldest queued procedure draft, or return no job."""
+        with Store(db_path) as store:
+            return AgentTools(store).claim_procedure_draft(worker)
+
+    @server.tool()
+    def submit_procedure_draft(worker: str, work_order_id: str, token: str, outcome: dict) -> dict:
+        """Submit the authored outcome for a leased draft; the host verifies it before recording it."""
+        with Store(db_path) as store:
+            return AgentTools(store).submit_procedure_draft(worker, work_order_id, token, outcome)
+
+    @server.tool()
+    def fail_procedure_draft(worker: str, work_order_id: str, token: str, error: str) -> dict:
+        """Release a leased draft and count one failed attempt."""
+        with Store(db_path) as store:
+            return AgentTools(store).fail_procedure_draft(worker, work_order_id, token, error)
+
     reference_resources.register(server)
     return server

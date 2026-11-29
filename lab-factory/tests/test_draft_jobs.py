@@ -226,3 +226,31 @@ def test_author_hands_the_briefing_to_generate_only(store, monkeypatch):
     source_drafter.author(*_rebuilt(job))
     assert seen["generate"]["briefing"] == BRIEF and job["context"]["briefing"] == BRIEF
     assert "briefing" not in seen["prepare"] and "briefing" not in seen["review"]
+
+
+def test_fail_with_an_old_token_cannot_touch_a_retaken_lease(store):
+    order_id = _start(store)
+    old = source_drafter.claim(store)
+    store.connection.execute("UPDATE procedure_author_jobs SET expires=unixepoch()-10 WHERE work_order_id=?",
+                             (order_id,))
+    new = source_drafter.claim(store)
+    assert new["token"] != old["token"]
+    state = source_drafter.fail(store, order_id, old["token"], "late")
+    assert state == {"state": "running", "attempts": 0, "error": None}
+    row = store.connection.execute("SELECT token FROM procedure_author_jobs WHERE work_order_id=?",
+                                   (order_id,)).fetchone()
+    assert row["token"] == new["token"]
+
+
+@pytest.mark.parametrize("change", [{"outcome": None}, {"candidate": "x"}, {"plan": None}, {"input_kind": 5}])
+def test_commit_rejects_a_malformed_outcome(store, change):
+    order_id = _start(store)
+    job = source_drafter.claim(store)
+    outcome = source_drafter.author(*_rebuilt(job))
+    outcome = None if "outcome" in change else {**outcome, **change}
+    with pytest.raises(WorkOrderError, match="The draft failed verification: the outcome is malformed."):
+        source_drafter.commit(store, order_id, job["token"], outcome)
+    assert _no_submission(store, order_id)
+    row = store.connection.execute("SELECT token FROM procedure_author_jobs WHERE work_order_id=?",
+                                   (order_id,)).fetchone()
+    assert row["token"] == job["token"]
