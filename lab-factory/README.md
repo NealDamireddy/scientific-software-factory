@@ -105,6 +105,10 @@ Look for `released: submission 1 by Local reviewer` and the approved artifact’
 
 During local review, use [`wo citation`](#inspect-a-pinned-citation) to read a cited document.
 
+### Run a worker
+
+The server never runs a model: drafts, apps, plots and analyses wait in a queue for a worker. From the repository root, `npm start` serves the researcher workspace and, when a signed-in Codex CLI is installed, also runs a local worker (`--worker`). Without a CLI it prints `No Codex CLI found: queued work waits for a worker.` and serves without one. To run a worker against another server, from `lab-factory/` use `uv run --locked labfactory worker --url https://SITE/mcp --worker NAME --token-file PATH`; see [Background worker](docs/hosted.md#background-worker).
+
 ### Inspect a pinned citation
 
 Run `labfactory --db PATH wo citation ORDER DOCUMENT_ID` to see the document's origin, record ID and revision, document ID, kind, title, source, and full stored text. For example, inspect the lab SOP pinned to the quickstart order.

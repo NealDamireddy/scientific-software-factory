@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import os
 from pathlib import Path
@@ -86,9 +87,25 @@ async def _call(session, name, args):
         raise RuntimeError(f"MCP {name} failed")
     items = [json.loads(block.text) for block in response.content]
     for item in items:
-        if isinstance(item, dict) and "error" in item:
+        # A draft's job state carries its last stored error beside "state"; that is a result, not a refusal.
+        if isinstance(item, dict) and "error" in item and "state" not in item:
             raise RuntimeError(f"{name}: {item['error']}")
     return items if name == "list_work_orders" else items[0]
+
+
+async def _take(session, order, args):
+    """The order to work on: claimed if open, kept if this worker holds it, taken over if another's claim expired."""
+    if order["status"] == "open":
+        return await _call(session, "claim_work_order", args)
+    if order["status"] != "in_progress":
+        return None
+    if order["worker"] == args["worker"]:
+        return order
+    # Only an analysis request whose lease ran out may be taken from another worker.
+    held = await _call(session, "list_work_orders", {"status": "in_progress"})
+    if any(item["id"] == args["work_order_id"] and item.get("stale") for item in held):
+        return await _call(session, "claim_work_order", args)
+    return None
 
 
 async def process(session, order_id, worker, author=generate):
@@ -97,9 +114,8 @@ async def process(session, order_id, worker, author=generate):
     order = context["work_order"]
     for kind, field, generate_decision in (("offline_app", "app", generate_app), ("drift_plot", "plot", generate_plot)):
         if kind in context:
-            if order["status"] == "open":
-                order = await _call(session, "claim_work_order", args)
-            elif order["status"] != "in_progress" or order["worker"] != worker:
+            order = await _take(session, order, args)
+            if order is None:
                 return False
             turn = context[kind]["turn"]
             if turn != order["claim_id"]:
@@ -116,9 +132,8 @@ async def process(session, order_id, worker, author=generate):
     analysis = context.get("analysis")
     if not analysis or analysis.get("awaiting_fresh_control") or analysis.get("needs_input"):
         return False
-    if order["status"] == "open":
-        order = await _call(session, "claim_work_order", args)
-    elif order["status"] != "in_progress" or order["worker"] != worker:
+    order = await _take(session, order, args)
+    if order is None:
         return False
     submission_args = {**args, "claim_id": order["claim_id"]}
     feedback = analysis.get("last_public_checks")
@@ -142,27 +157,45 @@ async def process(session, order_id, worker, author=generate):
     return True
 
 
-async def once(url, token, worker, order_id=None):
+def _endpoint(url):
     parsed = urlsplit(url)
     if (not parsed.hostname or parsed.scheme != "https" and not (
             parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1"))
             or parsed.username or parsed.password or parsed.query or parsed.fragment):
         raise ValueError("Use an HTTPS MCP endpoint, or loopback HTTP for local testing.")
+    return url
+
+
+@asynccontextmanager
+async def connect(url, token):
+    """An initialized MCP session with the worker's bearer token."""
     async with httpx.AsyncClient(headers={"Authorization": "Bearer " + token}, timeout=60) as http:
-        async with streamable_http_client(url, http_client=http) as (read, write, _):
+        async with streamable_http_client(_endpoint(url), http_client=http) as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()
-                if order_id:
-                    return await process(session, order_id, worker)
-                for status in ("open", "in_progress"):
-                    orders = await _call(session, "list_work_orders", {"status": status})
-                    for item in orders:
-                        if ((item["kind"] in ("drift_plot", "offline_app") or
-                             item["kind"] == "analysis_app" and item["experiment_id"].startswith("tabular-"))
-                                and (status == "open" or item["worker"] == worker)):
-                            if await process(session, item["id"], worker):
-                                return True
-                return False
+                yield session
+
+
+async def candidates(session, worker):
+    """Open orders, this worker's own claims and expired claims of others, in the order they are tried."""
+    found = []
+    for status in ("open", "in_progress"):
+        for item in await _call(session, "list_work_orders", {"status": status}):
+            if ((item["kind"] in ("drift_plot", "offline_app") or
+                 item["kind"] == "analysis_app" and item["experiment_id"].startswith("tabular-"))
+                    and (status == "open" or item["worker"] == worker or item.get("stale"))):
+                found.append(item["id"])
+    return found
+
+
+async def once(url, token, worker, order_id=None):
+    async with connect(url, token) as session:
+        if order_id:
+            return await process(session, order_id, worker)
+        for candidate in await candidates(session, worker):
+            if await process(session, candidate, worker):
+                return True
+        return False
 
 
 def main():
