@@ -124,6 +124,12 @@ _SCHEMA = {
         token TEXT, expires INTEGER
     )
     """,
+    "procedure_author_failures": """
+    CREATE TABLE IF NOT EXISTS procedure_author_failures (
+        work_order_id TEXT PRIMARY KEY REFERENCES work_orders(id), attempts INTEGER NOT NULL,
+        error TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
     "procedure_decision_evidence": """
     CREATE TABLE IF NOT EXISTS procedure_decision_evidence (
         work_order_id TEXT PRIMARY KEY REFERENCES procedure_author_jobs(work_order_id),

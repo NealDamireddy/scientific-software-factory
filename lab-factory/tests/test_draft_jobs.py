@@ -1,0 +1,228 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from labfactory import briefing, first_draft, source_drafter
+from labfactory.context import experiment_from_dict, lab_from_dict
+from labfactory.procedure_drafts import passages
+from labfactory.workorders import WorkOrderError, WorkOrders
+from labfactory.store import NotFound
+
+FIXTURE = Path(__file__).parent / "fixtures" / "procedure_drafts" / "filters.json"
+SKILL = {"id": "readiness", "name": "Protocol readiness", "whenToUse": "Before a run.",
+         "instructions": "List what is missing before starting.", "stage": "start"}
+BRIEF = briefing.build("procedure", briefing.pin([SKILL]), "Check wavelength accuracy", [])
+
+
+@pytest.fixture(autouse=True)
+def model(monkeypatch):
+    def prepare(lab, exp, context, timeout):
+        refs = [{"document": p["document"], "passage": p["passage"], "quote": p["text"]}
+                for p in passages(lab, exp)]
+        return [{"index": 1, "search": "study design", "finding": "Use the supplied study design.",
+                 "status": "resolved", "question": "", "goal_quote": "", "hits": [], "evidence": refs}]
+
+    def generate(context, feedback):
+        selected = context["passages"]
+        return {"steps": [{
+            "text": "Measure each identified filter.",
+            "citations": list(dict.fromkeys(p["document"] for p in selected)),
+            "evidence": [{"document": p["document"], "passage": p["passage"], "quote": p["text"]}
+                         for p in selected],
+            "action": {"instrument_id": "photometer-1", "command": "read_transmittance",
+                       "settings": [{"parameter": "wavelength", "value": 520, "unit": "nm"}]}}]}
+
+    monkeypatch.setattr(source_drafter.decision_evidence, "prepare", prepare)
+    monkeypatch.setattr(source_drafter.decision_evidence, "review", lambda *_: [
+        {"index": 1, "steps": [1], "passed": True, "reason": "Implements the study decision."}])
+    monkeypatch.setattr(source_drafter, "generate", generate)
+
+
+def _start(store, request_id="filter-comparison", saved_briefing=False):
+    data = {**json.loads(FIXTURE.read_text()), "request_id": request_id}
+    order_id = first_draft.start(store, "Reviewer", data)["order"]["id"]
+    if saved_briefing:
+        briefing.save(store, order_id, BRIEF)
+    return order_id
+
+
+def _rebuilt(job):
+    return (lab_from_dict(job["lab"]), experiment_from_dict(job["experiment"], allow_unassigned=True),
+            job["context"])
+
+
+def _evidence(store, order_id):
+    row = store.connection.execute("SELECT plan,input_kind,artifact_digest,review FROM procedure_decision_evidence "
+                                   "WHERE work_order_id=?", (order_id,)).fetchone()
+    return tuple(row)
+
+
+def _no_submission(store, order_id):
+    return WorkOrders(store).submission(order_id) is None
+
+
+def test_claim_returns_a_serializable_job(store):
+    order_id = _start(store)
+    job = source_drafter.claim(store)
+    assert set(job) == {"work_order_id", "token", "lab", "experiment", "context"}
+    assert job["work_order_id"] == order_id
+    json.dumps(job)
+    lab, exp = WorkOrders(store).pinned_context(order_id)
+    assert lab_from_dict(job["lab"]) == lab
+    assert experiment_from_dict(job["experiment"], allow_unassigned=True) == exp
+    assert source_drafter.job_state(store, order_id) == {"state": "running", "attempts": 0, "error": None}
+    assert source_drafter.claim(store) is None
+
+
+def test_claim_keeps_the_briefing_through_the_job(store):
+    order_id = _start(store, saved_briefing=True)
+    job = source_drafter.claim(store, order_id)
+    assert json.loads(json.dumps(job))["context"]["briefing"] == BRIEF
+
+
+def test_author_then_commit_matches_complete(store):
+    first = _start(store, "one", saved_briefing=True)
+    second = _start(store, "two", saved_briefing=True)
+    source_drafter.complete(lambda op, write=False: op(store), first_draft.detail(store, first))
+    job = source_drafter.claim(store, second)
+    outcome = source_drafter.author(*_rebuilt(job))
+    assert set(outcome) == {"candidate", "plan", "input_kind", "decision_report", "paper_report", "corrections"}
+    json.dumps(outcome)
+    committed = source_drafter.commit(store, second, job["token"], outcome)
+    expected = first_draft.detail(store, first)
+    assert committed == first_draft.detail(store, second)
+
+    def same(detail, order_id):
+        text = json.dumps(detail, sort_keys=True)
+        return text.replace(order_id, "ORDER")
+    assert same(committed, second) == same(expected, first)
+    assert [x.replace(first, "ORDER") if isinstance(x, str) else x for x in _evidence(store, first)] == \
+        [x.replace(second, "ORDER") if isinstance(x, str) else x for x in _evidence(store, second)]
+    assert _evidence(store, second)[3] is not None
+    assert source_drafter.job_state(store, second) is None
+
+
+def test_commit_requires_the_current_lease(store):
+    order_id = _start(store)
+    job = source_drafter.claim(store)
+    outcome = source_drafter.author(*_rebuilt(job))
+    with pytest.raises(WorkOrderError, match="no longer held by this worker"):
+        source_drafter.commit(store, order_id, "someone-else", outcome)
+    assert _no_submission(store, order_id)
+    source_drafter.commit(store, order_id, job["token"], outcome)
+    assert WorkOrders(store).submission(order_id) is not None
+    with pytest.raises(WorkOrderError, match="no longer held by this worker"):
+        source_drafter.commit(store, order_id, job["token"], outcome)
+
+
+def test_commit_rejects_a_candidate_that_fails_verification(store):
+    order_id = _start(store)
+    job = source_drafter.claim(store)
+    outcome = {**source_drafter.author(*_rebuilt(job)), "candidate": {"steps": []}}
+    with pytest.raises(WorkOrderError) as caught:
+        source_drafter.commit(store, order_id, job["token"], outcome)
+    assert str(caught.value).startswith("The draft failed verification")
+    assert _no_submission(store, order_id)
+    token = store.connection.execute("SELECT token FROM procedure_author_jobs WHERE work_order_id=?",
+                                     (order_id,)).fetchone()["token"]
+    assert token == job["token"]
+
+
+def test_fail_releases_the_lease_and_counts_the_attempt(store):
+    order_id = _start(store)
+    job = source_drafter.claim(store)
+    state = source_drafter.fail(store, order_id, "stale", "ignored")
+    assert state == {"state": "running", "attempts": 0, "error": None}
+    state = source_drafter.fail(store, order_id, job["token"], "boom " * 200)
+    assert state == {"state": "queued", "attempts": 1, "error": ("boom " * 200)[:500]}
+    assert len(state["error"]) == 500
+    assert source_drafter.claim(store)["work_order_id"] == order_id
+    assert source_drafter.fail(store, order_id, job["token"], "late") == \
+        {"state": "running", "attempts": 1, "error": ("boom " * 200)[:500]}
+
+
+def test_three_failures_stop_further_claims(store):
+    order_id = _start(store)
+    for round_ in range(source_drafter.MAX_ATTEMPTS):
+        job = source_drafter.claim(store)
+        assert job["work_order_id"] == order_id
+        state = source_drafter.fail(store, order_id, job["token"], f"error {round_}")
+    assert state == {"state": "failed", "attempts": 3, "error": "error 2"}
+    assert source_drafter.job_state(store, order_id)["state"] == "failed"
+    assert source_drafter.next_job(store) is None
+    assert source_drafter.claim(store) is None
+    assert source_drafter.claim(store, order_id) is None
+    assert source_drafter.retry(store, order_id) == {"state": "queued", "attempts": 0, "error": None}
+    assert source_drafter.claim(store, order_id)["work_order_id"] == order_id
+
+
+def test_retry_unknown_order_is_not_found(store):
+    with pytest.raises(NotFound):
+        source_drafter.retry(store, "missing")
+
+
+def test_next_job_is_oldest_first_and_skips_leased_and_submitted(store):
+    ids = [_start(store, name) for name in ("a", "b", "c")]
+    assert source_drafter.next_job(store) == ids[0]
+    first = source_drafter.claim(store)
+    assert first["work_order_id"] == ids[0]
+    assert source_drafter.next_job(store) == ids[1]
+    job = source_drafter.claim(store)
+    assert job["work_order_id"] == ids[1]
+    source_drafter.commit(store, ids[1], job["token"], source_drafter.author(*_rebuilt(job)))
+    source_drafter.fail(store, ids[0], first["token"], "boom")
+    assert source_drafter.next_job(store) == ids[0]
+    source_drafter.claim(store)
+    assert source_drafter.next_job(store) == ids[2]
+    source_drafter.claim(store)
+    assert source_drafter.next_job(store) is None
+
+
+def test_complete_counts_a_failure_and_still_raises(store, monkeypatch):
+    order_id = _start(store)
+
+    def unavailable(*_):
+        raise source_drafter.DraftUnavailable("down")
+    monkeypatch.setattr(source_drafter, "generate", unavailable)
+    with pytest.raises(source_drafter.DraftUnavailable):
+        source_drafter.complete(lambda op, write=False: op(store), first_draft.detail(store, order_id))
+    assert source_drafter.job_state(store, order_id) == {"state": "queued", "attempts": 1, "error": "down"}
+    assert source_drafter.next_job(store) == order_id
+
+
+def test_complete_returns_the_current_detail_when_the_job_is_held(store):
+    order_id = _start(store)
+    job = source_drafter.claim(store)
+    pending = first_draft.detail(store, order_id)
+    assert source_drafter.complete(lambda op, write=False: op(store), pending) == pending
+    assert source_drafter.job_state(store, order_id)["state"] == "running"
+    assert job["work_order_id"] == order_id
+
+
+def test_job_state_is_none_without_a_job_or_after_submission(store):
+    assert source_drafter.job_state(store, "missing") is None
+    order_id = _start(store)
+    assert source_drafter.job_state(store, order_id)["state"] == "queued"
+    source_drafter.complete(lambda op, write=False: op(store), first_draft.detail(store, order_id))
+    assert source_drafter.job_state(store, order_id) is None
+
+
+def test_author_hands_the_briefing_to_generate_only(store, monkeypatch):
+    seen = {}
+    real = {name: getattr(source_drafter.decision_evidence, name) for name in ("prepare", "review")}
+    generate = source_drafter.generate
+    for name in real:
+        def spy(*args, _name=name, **kwargs):
+            seen[_name] = dict(args[2] if _name == "prepare" else args[0])
+            return real[_name](*args, **kwargs)
+        monkeypatch.setattr(source_drafter.decision_evidence, name, spy)
+
+    def spy_generate(context, feedback):
+        seen["generate"] = dict(context)
+        return generate(context, feedback)
+    monkeypatch.setattr(source_drafter, "generate", spy_generate)
+    job = source_drafter.claim(store, _start(store, saved_briefing=True))
+    source_drafter.author(*_rebuilt(job))
+    assert seen["generate"]["briefing"] == BRIEF and job["context"]["briefing"] == BRIEF
+    assert "briefing" not in seen["prepare"] and "briefing" not in seen["review"]

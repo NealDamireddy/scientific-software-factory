@@ -9,13 +9,15 @@ from uuid import uuid4
 from lab_codex_worker import run_worker
 from . import briefing, decision_evidence, paper_review
 from .artifacts import ArtifactError, parse_artifact
-from .context import canonical_digest
+from .context import canonical_digest, experiment_from_dict, lab_from_dict, to_dict
 from .checks import check_artifact
 from .procedure_drafts import evidence_checks, passages, info
-from .workorders import WorkOrders
+from .store import NotFound
+from .workorders import WorkOrderError, WorkOrders
 
 WORKER = "Lab Factory source drafter"
 TIMEOUT = 120
+MAX_ATTEMPTS = 3
 
 
 def available() -> bool:
@@ -92,15 +94,8 @@ def register(store, order_id):
     store.connection.execute("INSERT INTO procedure_decision_evidence(work_order_id) VALUES (?)", (order_id,))
 
 
-def _acquire(store, order_id, token):
-    db = store.connection
-    changed = db.execute(
-        """UPDATE procedure_author_jobs SET token=?, expires=unixepoch()+?
-           WHERE work_order_id=? AND (token IS NULL OR expires < unixepoch())
-           AND NOT EXISTS (SELECT 1 FROM submissions WHERE work_order_id=?)""",
-        (token, TIMEOUT * 16 + 60, order_id, order_id))
-    if changed.rowcount != 1:
-        return None
+def _context(store, order_id):
+    """The pinned lab and experiment with the context handed to the author."""
     orders = WorkOrders(store)
     lab, exp = orders.pinned_context(order_id)
     parent = info(store, order_id)["previous_order"]
@@ -118,6 +113,16 @@ def _acquire(store, order_id, token):
     if loaded is not None:
         context["briefing"] = loaded
     return lab, exp, context
+
+
+def _acquire(store, order_id, token):
+    changed = store.connection.execute(
+        """UPDATE procedure_author_jobs SET token=?, expires=unixepoch()+?
+           WHERE work_order_id=? AND (token IS NULL OR expires < unixepoch())
+           AND NOT EXISTS (SELECT 1 FROM submissions WHERE work_order_id=?)
+           AND COALESCE((SELECT attempts FROM procedure_author_failures WHERE work_order_id=?), 0) < ?""",
+        (token, TIMEOUT * 16 + 60, order_id, order_id, order_id, MAX_ATTEMPTS))
+    return _context(store, order_id) if changed.rowcount == 1 else None
 
 
 def _problems(candidate, lab, exp, context):
@@ -153,130 +158,219 @@ def _prepare(lab, exp, context):
                 return [decision_evidence.recovery_gap(lab, exp, context, 1, exc.topic)]
 
 
+def author(lab, exp, context):
+    """Make every model call for one draft and return its outcome, never touching the store."""
+    context = dict(context)
+    brief = context.pop("briefing", None)
+    try:
+        plan = _prepare(lab, exp, context)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
+        raise DraftUnavailable("Decision evidence could not be verified. Retry the same request.") from exc
+    context = decision_evidence.author_context(context, plan, lab, exp)
+    gap = next((d for d in plan if d["status"] in decision_evidence.GAPS), None)
+    decision_report = None
+    feedback = None
+    corrections = []
+    paper_ids = paper_review.paper_ids(lab, exp)
+    papers = [p for p in passages(lab, exp) if p["document"] in paper_ids]
+    decision_repair_used = False
+    for attempt in range(3):
+        rejected_decision = None
+        authored = {**context, "briefing": brief} if brief is not None else context
+        candidate = {"needs_input": gap["question"]} if gap else generate(authored, feedback)
+        input_kind = gap["status"] if gap else candidate.pop("question_kind", None)
+        problems = _problems(candidate, lab, exp, context)
+        if not gap and not problems and "needs_input" in candidate and input_kind:
+            try:
+                assessed = decision_evidence.assess_late_question(
+                    lab, exp, context, candidate["needs_input"], input_kind, len(plan) + 1, TIMEOUT)
+            except decision_evidence.InvalidDecision as exc:
+                assessed = decision_evidence.recovery_gap(lab, exp, context, len(plan) + 1, exc.topic)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
+                raise DraftUnavailable("The proposed question could not be verified. Retry the same request.") from exc
+            plan.append(assessed)
+            if assessed["status"] in decision_evidence.GAPS:
+                candidate, input_kind = {"needs_input": assessed["question"]}, assessed["status"]
+            else:
+                context = decision_evidence.author_context(context, plan, lab, exp)
+                problems.append(f"The proposed question was reviewed: {assessed['finding']}. Use the decision evidence.")
+        if not problems and "steps" in candidate:
+            selected = {(p["document"], p["passage"]) for p in context["passages"]}
+            for step in candidate["steps"]:
+                for ref in step["evidence"]:
+                    if (ref["document"], ref["passage"]) not in selected:
+                        problems.append(f"Use selected evidence for this step instead of {ref['document']}, passage {ref['passage']}.")
+        report = None
+        if paper_ids and not problems and "steps" in candidate:
+            try:
+                report = paper_review.review(context, candidate, papers, TIMEOUT)
+                checks = paper_review.coverage_checks(parse_artifact("procedure", candidate), lab, exp, report)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
+                raise DraftUnavailable("The paper review was unavailable. Retry the same request.") from exc
+            missing = [f"{r.name}: {r.detail}" for r in checks if not r.passed]
+            if missing:
+                corrections.append(missing)
+                paper_review.attach_missing_evidence(candidate, lab, exp, report)
+                problems = _problems(candidate, lab, exp, context)
+                checks = paper_review.coverage_checks(parse_artifact("procedure", candidate), lab, exp, report)
+                problems.extend(f"{r.name}: {r.detail}" for r in checks if not r.passed)
+        elif feedback and "needs_input" in candidate and any(
+                message.startswith("published method") for message in feedback["failures"]):
+            problems.append("Resolve the citation from the pinned paper in the procedure.")
+        if not problems and "steps" in candidate:
+            try:
+                decision_report = decision_evidence.review(context, candidate, plan, TIMEOUT)
+                reviewed = decision_evidence.checks(candidate, plan, decision_report)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
+                raise DraftUnavailable("The independent decision review was unavailable. Retry the same request.") from exc
+            decisions = [d for d in plan if d["status"] == "resolved"]
+            rejected_decision = next((d for d, r in zip(decisions, reviewed) if not r.passed), None)
+            problems.extend(f"{r.name}: {r.detail}" for r in reviewed if not r.passed)
+        if not problems:
+            break
+        if not corrections or corrections[-1] != problems:
+            corrections.append(problems)
+        feedback = {"candidate": candidate, "failures": problems}
+        if rejected_decision is not None and not decision_repair_used:
+            # An earlier citation repair may have been needed just to reach the
+            # independent reviewer. Give the author its first decision feedback.
+            decision_repair_used = True
+            feedback["decision_to_correct"] = rejected_decision
+            continue
+        if attempt == 0:
+            continue
+        if rejected_decision is not None:
+            gap = decision_evidence.recovery_gap(lab, exp, context, len(plan) + 1,
+                                                 rejected_decision["search"], confirm_setting=False)
+        elif report is None and not context["answer_document_id"]:
+            # Even if the author never produced a reviewable draft, intake can
+            # ask for a setting explicitly identified by this study and device.
+            gap = decision_evidence.recovery_gap(lab, exp, context, len(plan) + 1, "", setting_only=True)
+        if gap is None:
+            raise DraftUnavailable("The source drafter failed verification twice. Retry the same request.")
+        plan.append(gap)
+        candidate, input_kind = {"needs_input": gap["question"]}, gap["status"]
+        report = decision_report = None
+        break
+    return {"candidate": candidate, "plan": plan, "input_kind": input_kind, "decision_report": decision_report,
+            "paper_report": report, "corrections": corrections}
+
+
+def next_job(store):
+    """The oldest order whose draft is free to claim."""
+    row = store.connection.execute(
+        """SELECT j.work_order_id FROM procedure_author_jobs j JOIN work_orders o ON o.id = j.work_order_id
+           LEFT JOIN procedure_author_failures f ON f.work_order_id = j.work_order_id
+           WHERE (j.token IS NULL OR j.expires < unixepoch())
+           AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.work_order_id = j.work_order_id)
+           AND COALESCE(f.attempts, 0) < ? ORDER BY o.rowid LIMIT 1""", (MAX_ATTEMPTS,)).fetchone()
+    return row["work_order_id"] if row else None
+
+
+def claim(store, order_id=None):
+    """Lease one draft and return everything a worker needs to author it, as plain JSON."""
+    order_id = order_id or next_job(store)
+    if order_id is None:
+        return None
+    token = uuid4().hex
+    work = _acquire(store, order_id, token)
+    if work is None:
+        return None
+    lab, exp, context = work
+    return {"work_order_id": order_id, "token": token, "lab": to_dict(lab), "experiment": to_dict(exp),
+            "context": json.loads(json.dumps(context, allow_nan=False))}
+
+
+def job_state(store, order_id):
+    row = store.connection.execute(
+        """SELECT j.token IS NOT NULL AND j.expires >= unixepoch() AS leased,
+                  COALESCE(f.attempts, 0) AS attempts, f.error
+           FROM procedure_author_jobs j LEFT JOIN procedure_author_failures f ON f.work_order_id = j.work_order_id
+           WHERE j.work_order_id=? AND NOT EXISTS (SELECT 1 FROM submissions WHERE work_order_id=j.work_order_id)""",
+        (order_id,)).fetchone()
+    if row is None:
+        return None
+    state = "failed" if row["attempts"] >= MAX_ATTEMPTS else "running" if row["leased"] else "queued"
+    return {"state": state, "attempts": row["attempts"], "error": row["error"]}
+
+
+def _held(store, order_id, token):
+    row = store.connection.execute("SELECT token FROM procedure_author_jobs WHERE work_order_id=?",
+                                   (order_id,)).fetchone()
+    return bool(token) and row is not None and row["token"] == token and WorkOrders(store).submission(order_id) is None
+
+
+def commit(store, work_order_id, token, outcome):
+    """Verify one authored outcome and record it as the order's submission."""
+    from .first_draft import detail
+    if not _held(store, work_order_id, token):
+        raise WorkOrderError("This draft is no longer held by this worker.")
+    candidate, plan, corrections = (outcome.get(k) for k in ("candidate", "plan", "corrections"))
+    if not isinstance(candidate, dict) or not isinstance(plan, list) or not isinstance(corrections, list):
+        raise WorkOrderError("The draft failed verification: the outcome is malformed.")
+    lab, exp, context = _context(store, work_order_id)
+    problems = _problems(candidate, lab, exp, context)
+    if problems:
+        raise WorkOrderError("The draft failed verification: " + "; ".join(problems))
+    report = outcome.get("paper_report")
+    with store.transaction():
+        store.connection.execute(
+            """INSERT OR REPLACE INTO procedure_decision_evidence
+               (work_order_id,plan,input_kind,artifact_digest,review) VALUES (?,?,?,?,?)""",
+            (work_order_id, json.dumps(plan), outcome.get("input_kind"), canonical_digest(candidate),
+             json.dumps(outcome.get("decision_report")) if "steps" in candidate else None))
+        if report is not None:
+            store.connection.execute("INSERT INTO procedure_paper_reviews VALUES (?,?,?,?)",
+                                     (work_order_id, canonical_digest(candidate), json.dumps(report),
+                                      json.dumps(corrections)))
+        WorkOrders(store).submit(work_order_id, WORKER, candidate)
+        store.connection.execute("UPDATE procedure_author_jobs SET token=NULL,expires=NULL WHERE work_order_id=?",
+                                 (work_order_id,))
+        store.connection.execute("DELETE FROM procedure_author_failures WHERE work_order_id=?", (work_order_id,))
+    return detail(store, work_order_id)
+
+
+def fail(store, work_order_id, token, error):
+    """Release the lease and count one failed attempt; a stale token changes nothing."""
+    if _held(store, work_order_id, token):
+        with store.transaction():
+            store.connection.execute("UPDATE procedure_author_jobs SET token=NULL, expires=NULL WHERE work_order_id=?",
+                                     (work_order_id,))
+            store.connection.execute(
+                """INSERT INTO procedure_author_failures(work_order_id,attempts,error) VALUES (?,1,?)
+                   ON CONFLICT(work_order_id) DO UPDATE SET attempts=attempts+1, error=excluded.error,
+                   updated_at=CURRENT_TIMESTAMP""", (work_order_id, str(error)[:500]))
+    return job_state(store, work_order_id)
+
+
+def retry(store, work_order_id):
+    """Forget the failed attempts so the draft can be claimed again."""
+    if store.connection.execute("SELECT 1 FROM procedure_author_jobs WHERE work_order_id=?",
+                                (work_order_id,)).fetchone() is None:
+        raise NotFound(f"{work_order_id} has no procedure author job")
+    with store.transaction():
+        store.connection.execute("DELETE FROM procedure_author_failures WHERE work_order_id=?", (work_order_id,))
+    return job_state(store, work_order_id)
+
+
 def complete(run_store, pending):
     """Call the author outside the database transaction and commit one verified result."""
     from .first_draft import detail
     if pending["state"] != "drafting":
         return pending
     order_id = pending["order"]["id"]
-    token = uuid4().hex
-    work = run_store(lambda s: _acquire(s, order_id, token), write=True)
-    if work is None:
+    job = run_store(lambda s: claim(s, order_id), write=True)
+    if job is None:
         return run_store(lambda s: detail(s, order_id))
-    lab, exp, context = work
-    brief = context.pop("briefing", None)
+    token = job["token"]
+
+    def finish(store):
+        # A lease lost to another worker, or an order already submitted, writes nothing.
+        return commit(store, order_id, token, outcome) if _held(store, order_id, token) else detail(store, order_id)
     try:
-        try:
-            plan = _prepare(lab, exp, context)
-        except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
-            raise DraftUnavailable("Decision evidence could not be verified. Retry the same request.") from exc
-        context = decision_evidence.author_context(context, plan, lab, exp)
-        gap = next((d for d in plan if d["status"] in decision_evidence.GAPS), None)
-        decision_report = None
-        feedback = None
-        corrections = []
-        paper_ids = paper_review.paper_ids(lab, exp)
-        papers = [p for p in passages(lab, exp) if p["document"] in paper_ids]
-        decision_repair_used = False
-        for attempt in range(3):
-            rejected_decision = None
-            authored = {**context, "briefing": brief} if brief is not None else context
-            candidate = {"needs_input": gap["question"]} if gap else generate(authored, feedback)
-            input_kind = gap["status"] if gap else candidate.pop("question_kind", None)
-            problems = _problems(candidate, lab, exp, context)
-            if not gap and not problems and "needs_input" in candidate and input_kind:
-                try:
-                    assessed = decision_evidence.assess_late_question(
-                        lab, exp, context, candidate["needs_input"], input_kind, len(plan) + 1, TIMEOUT)
-                except decision_evidence.InvalidDecision as exc:
-                    assessed = decision_evidence.recovery_gap(lab, exp, context, len(plan) + 1, exc.topic)
-                except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
-                    raise DraftUnavailable("The proposed question could not be verified. Retry the same request.") from exc
-                plan.append(assessed)
-                if assessed["status"] in decision_evidence.GAPS:
-                    candidate, input_kind = {"needs_input": assessed["question"]}, assessed["status"]
-                else:
-                    context = decision_evidence.author_context(context, plan, lab, exp)
-                    problems.append(f"The proposed question was reviewed: {assessed['finding']}. Use the decision evidence.")
-            if not problems and "steps" in candidate:
-                selected = {(p["document"], p["passage"]) for p in context["passages"]}
-                for step in candidate["steps"]:
-                    for ref in step["evidence"]:
-                        if (ref["document"], ref["passage"]) not in selected:
-                            problems.append(f"Use selected evidence for this step instead of {ref['document']}, passage {ref['passage']}.")
-            report = None
-            if paper_ids and not problems and "steps" in candidate:
-                try:
-                    report = paper_review.review(context, candidate, papers, TIMEOUT)
-                    checks = paper_review.coverage_checks(parse_artifact("procedure", candidate), lab, exp, report)
-                except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
-                    raise DraftUnavailable("The paper review was unavailable. Retry the same request.") from exc
-                missing = [f"{r.name}: {r.detail}" for r in checks if not r.passed]
-                if missing:
-                    corrections.append(missing)
-                    paper_review.attach_missing_evidence(candidate, lab, exp, report)
-                    problems = _problems(candidate, lab, exp, context)
-                    checks = paper_review.coverage_checks(parse_artifact("procedure", candidate), lab, exp, report)
-                    problems.extend(f"{r.name}: {r.detail}" for r in checks if not r.passed)
-            elif feedback and "needs_input" in candidate and any(
-                    message.startswith("published method") for message in feedback["failures"]):
-                problems.append("Resolve the citation from the pinned paper in the procedure.")
-            if not problems and "steps" in candidate:
-                try:
-                    decision_report = decision_evidence.review(context, candidate, plan, TIMEOUT)
-                    reviewed = decision_evidence.checks(candidate, plan, decision_report)
-                except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
-                    raise DraftUnavailable("The independent decision review was unavailable. Retry the same request.") from exc
-                decisions = [d for d in plan if d["status"] == "resolved"]
-                rejected_decision = next((d for d, r in zip(decisions, reviewed) if not r.passed), None)
-                problems.extend(f"{r.name}: {r.detail}" for r in reviewed if not r.passed)
-            if not problems:
-                break
-            if not corrections or corrections[-1] != problems:
-                corrections.append(problems)
-            feedback = {"candidate": candidate, "failures": problems}
-            if rejected_decision is not None and not decision_repair_used:
-                # An earlier citation repair may have been needed just to reach the
-                # independent reviewer. Give the author its first decision feedback.
-                decision_repair_used = True
-                feedback["decision_to_correct"] = rejected_decision
-                continue
-            if attempt == 0:
-                continue
-            if rejected_decision is not None:
-                gap = decision_evidence.recovery_gap(lab, exp, context, len(plan) + 1,
-                                                     rejected_decision["search"], confirm_setting=False)
-            elif report is None and not context["answer_document_id"]:
-                # Even if the author never produced a reviewable draft, intake can
-                # ask for a setting explicitly identified by this study and device.
-                gap = decision_evidence.recovery_gap(lab, exp, context, len(plan) + 1, "", setting_only=True)
-            if gap is None:
-                raise DraftUnavailable("The source drafter failed verification twice. Retry the same request.")
-            plan.append(gap)
-            candidate, input_kind = {"needs_input": gap["question"]}, gap["status"]
-            report = decision_report = None
-            break
-        def commit(store):
-            row = store.connection.execute("SELECT token FROM procedure_author_jobs WHERE work_order_id=?",
-                                           (order_id,)).fetchone()
-            if row["token"] == token and WorkOrders(store).submission(order_id) is None:
-                store.connection.execute(
-                    """INSERT OR REPLACE INTO procedure_decision_evidence
-                       (work_order_id,plan,input_kind,artifact_digest,review) VALUES (?,?,?,?,?)""",
-                    (order_id, json.dumps(plan), input_kind, canonical_digest(candidate),
-                     json.dumps(decision_report) if "steps" in candidate else None))
-                if report is not None:
-                    store.connection.execute(
-                        "INSERT INTO procedure_paper_reviews VALUES (?,?,?,?)",
-                        (order_id, canonical_digest(candidate), json.dumps(report), json.dumps(corrections)))
-                WorkOrders(store).submit(order_id, WORKER, candidate)
-                store.connection.execute("UPDATE procedure_author_jobs SET token=NULL,expires=NULL WHERE work_order_id=?",
-                                         (order_id,))
-            return detail(store, order_id)
-        return run_store(commit, write=True)
-    except Exception:
-        def release(store):
-            store.connection.execute("UPDATE procedure_author_jobs SET token=NULL, expires=NULL "
-                                     "WHERE work_order_id=? AND token=?", (order_id, token))
-        run_store(release, write=True)
+        outcome = author(lab_from_dict(job["lab"]), experiment_from_dict(job["experiment"], allow_unassigned=True),
+                         job["context"])
+        return run_store(finish, write=True)
+    except Exception as exc:
+        run_store(lambda s: fail(s, order_id, token, str(exc) or type(exc).__name__), write=True)
         raise
