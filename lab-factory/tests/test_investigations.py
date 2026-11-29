@@ -503,10 +503,8 @@ def _project_lab(store):
 def test_new_procedure_pins_shared_text_for_a_matched_source(store, monkeypatch, tmp_path):
     from labfactory import library
     from labfactory.workorders import WorkOrders
-    cli = tmp_path / "codex"
-    cli.write_text('#!/bin/sh\n[ "$*" = "login status" ]\n')
-    cli.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path))
+    from labfactory import workers
+    workers.seen(store, "Bench worker")
     _project_lab(store)
     entry = library.add(store, "Ana", "Wavelength accuracy is checked with the internal filter.", source_id=CARY_ID)
     resource = _procedure(store, CARY_OBJECTIVE)
@@ -559,7 +557,7 @@ def test_library_only_request_can_be_answered_without_a_signed_in_drafter(store,
 
 def test_real_documents_still_go_to_the_drafter_when_none_is_available(store, monkeypatch):
     from labfactory import first_draft, procedure_drafts, source_drafter
-    monkeypatch.setattr(source_drafter, "available", lambda: False)
+    monkeypatch.setattr(source_drafter, "available", lambda *_: False)
     lab_id = _project_lab(store)
     experiment, _ = store.get_experiment("proj")
     doc = Document("method-1", "note", "Own notes", "me", "Some prose that is not a method.")
@@ -622,7 +620,7 @@ def test_library_read_failure_after_the_transaction_ended_is_not_hidden(store):
 
 def test_new_procedure_pins_the_labs_own_contributed_text(store, monkeypatch):
     from labfactory import source_drafter
-    monkeypatch.setattr(source_drafter, "available", lambda: True)
+    monkeypatch.setattr(source_drafter, "available", lambda *_: True)
     from labfactory import library
     lab_id = _project_lab(store)
     library.add(store, "Ana", "Zero the archive balance before use.", title="Archive balance worksheet", lab_id=lab_id)

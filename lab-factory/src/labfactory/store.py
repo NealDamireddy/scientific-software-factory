@@ -240,6 +240,8 @@ _SCHEMA = {
         FOREIGN KEY (work_order_id, submission) REFERENCES submissions(work_order_id, number)
     )
     """,
+    "worker_heartbeats": """
+    CREATE TABLE IF NOT EXISTS worker_heartbeats (worker TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)""",
 }
 
 

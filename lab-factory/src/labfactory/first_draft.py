@@ -128,7 +128,7 @@ def _compile(store, order, actor, data, fingerprint, document_id, *, previous_pl
     only_pinned_text = all(doc.id.startswith(library.PREFIX) for doc in documents)
     # Pinned library text alone does not justify a drafter that cannot run: keep the immediate question.
     if (document_id is None and documents and not method_drafter.applicable_methods(lab, experiment)
-            and (not only_pinned_text or source_drafter.available())):
+            and (not only_pinned_text or source_drafter.available(store))):
         return _register_author(store, order, actor, data, fingerprint)
     method, question = method_drafter.select_method(lab, experiment, document_id)
     plan = []

@@ -6,7 +6,7 @@ import subprocess
 from uuid import uuid4
 
 from lab_codex_worker import run_worker, worker_environment
-from . import briefing, decision_evidence, paper_review
+from . import briefing, decision_evidence, paper_review, workers
 from .artifacts import ArtifactError, parse_artifact
 from .context import canonical_digest, experiment_from_dict, lab_from_dict, to_dict
 from .checks import check_artifact
@@ -19,7 +19,7 @@ TIMEOUT = 120
 MAX_ATTEMPTS = 3
 
 
-def available() -> bool:
+def cli_signed_in() -> bool:
     """Check for a local CLI sign-in before routing optional library-only work."""
     try:
         status = subprocess.run(["codex", "login", "status"], env=worker_environment(), timeout=3,
@@ -27,6 +27,11 @@ def available() -> bool:
     except (OSError, subprocess.TimeoutExpired):
         return False
     return status.returncode == 0
+
+
+def available(store) -> bool:
+    """The drafter is available while a worker is connected."""
+    return workers.any_active(store)
 
 
 class DraftUnavailable(RuntimeError):
