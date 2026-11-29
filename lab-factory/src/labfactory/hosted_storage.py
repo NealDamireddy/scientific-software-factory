@@ -73,7 +73,10 @@ class _HttpSession(Session):
 
 
 class _RequestStore(Store):
+    storage_errors = (*Store.storage_errors, turso.Error, HostedStorageError)
+
     def __init__(self, connection):
+        self._after_commit = []
         self.connection = connection
         self._active = False
         self._write = False
@@ -109,8 +112,11 @@ class _RequestStore(Store):
             raise HostedStorageError("Database transaction ended unexpectedly")
         if self._rollback_only or not write:
             self.connection.rollback()
+            self._after_commit.clear()
         else:
             self.connection.commit()
+            self._active = False
+            self._run_after_commit()
         return result
 
 

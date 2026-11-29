@@ -5,7 +5,7 @@ import json
 import subprocess
 from uuid import uuid4
 
-from lab_codex_worker import run_worker
+from lab_codex_worker import run_worker, worker_environment
 from . import briefing, decision_evidence, paper_review
 from .artifacts import ArtifactError, parse_artifact
 from .context import canonical_digest
@@ -15,6 +15,16 @@ from .workorders import WorkOrders
 
 WORKER = "Lab Factory source drafter"
 TIMEOUT = 120
+
+
+def available() -> bool:
+    """Check for a local CLI sign-in before routing optional library-only work."""
+    try:
+        status = subprocess.run(["codex", "login", "status"], env=worker_environment(), timeout=3,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return status.returncode == 0
 
 
 class DraftUnavailable(RuntimeError):

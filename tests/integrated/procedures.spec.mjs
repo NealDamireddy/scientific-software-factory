@@ -38,3 +38,43 @@ test("a saved worker procedure opens inside its project and survives a reload", 
   });
   expect(viewport.scroll).toBeLessThanOrEqual(viewport.client + 1);
 });
+
+test("the worker source form submits the chosen catalog attribution or a custom source", async ({page, baseURL}) => {
+  const save = async (path, data) => {
+    const response = await page.request.post(path, {headers: {Origin: baseURL}, data});
+    await expect(response).toBeOK();
+    return response.json();
+  };
+  const project = await save("/api/research-projects", {title: "Catalog attribution " + randomUUID()});
+  const investigation = await save("/api/investigations", {
+    project_id: project.id, request_id: randomUUID(),
+    objective: "Ask a worker to draft a procedure to check wavelength accuracy on the Agilent Cary 60",
+    choices: {kind: "procedure"},
+  });
+  const id = investigation.resources[0].id;
+  // The portal test server has no procedure worker. Supply only its pending question.
+  await page.route("**/api/orders/" + id + "?submission=latest", async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.order.status = "in_progress";
+    data.submissions = [{number: 1, worker: "Worker", passed: false, results: [],
+      artifact: {needs_input: "Which calibration passage should be used?"}}];
+    await route.fulfill({response, json: data});
+  });
+  await page.goto("/#order/" + id);
+  const source = page.getByLabel("This text comes from");
+  const catalogId = "agilent-cary-60-user-guide";
+  await source.selectOption(catalogId);
+  await page.getByLabel("Source title").fill("Calibration");
+  await page.getByLabel("Method passage").fill("Record the calibration result.");
+
+  for (const selected of [catalogId, ""]) {
+    await source.selectOption(selected);
+    const path = "/api/procedures/" + id + "/source";
+    const sent = page.waitForResponse(res => res.url().endsWith(path) && res.request().method() === "POST");
+    await page.getByRole("button", {name: "Save source and start a new draft"}).click();
+    const payload = (await sent).request().postDataJSON();
+    expect(payload).toEqual({title: "Calibration", text: "Record the calibration result.",
+      ...(selected ? {source_id: selected} : {})});
+  }
+});
