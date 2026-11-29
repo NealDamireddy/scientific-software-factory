@@ -157,3 +157,83 @@ def test_ready_app_records_application_node(orders, store, uvvis_lab_dict):
     contexts = json.loads(store.connection.execute(
         "SELECT contexts FROM drift_requests WHERE id=?", (key,)).fetchone()[0])
     assert canonical_digest(contexts[0]["lab"]["instruments"][0]) == _digest(uvvis_lab_dict)
+
+
+def _runs(store, source_kind):
+    return [dict(r) for r in store.connection.execute(
+        "SELECT * FROM memory_nodes WHERE kind='run' AND source_kind=?", (source_kind,))]
+
+
+def test_b12_run_links_seeded_calibration_and_outcome(store):
+    from labfactory import b12_service
+    from test_b12_service import submitted
+
+    order = b12_service.create_order(store, "Sam")["id"]
+    readings = b12_service.save_readings(store, order, "Sam", [0.1020, 0.1024, 0.1028])
+    candidate = submitted(store, order)
+    WorkOrders(store).approve(order, "Casey", candidate.number)
+    result = b12_service.run_readings(store, order, readings["id"], "Sam", candidate.number)
+    (row,) = _runs(store, "b12_result")
+    assert row["source_ref"] == str(readings["id"]) == row["ref"]
+    run = memory.get_node(store.connection, row["id"])
+    assert run["status"] == "observed"
+    assert run["body"]["outcome"] == "estimated" and run["body"]["data_digest"] == result["readings_digest"]
+    assert (run["body"]["actor"], run["body"]["approved_by"], run["body"]["unit"]) == ("Sam", "Casey", "mg/L")
+    edges = _edges(store, row["id"])
+    calibration = memory.node_id(row["lab_id"], "calibration", "builtin", "b12-sim-550-v1")
+    assert (calibration, "calibrated_with") in edges
+    assert (memory.node_id(row["lab_id"], "application", "work_order", order), "ran") in edges
+    assert (memory.instrument_node(store.connection, row["lab_id"], "uvvis-1"), "uses_instrument") in edges
+    seeded = memory.get_node(store.connection, calibration)
+    assert seeded["status"] == "observed" and seeded["body"]["instrument_id"] == "uvvis-1"
+    assert seeded["body"]["slope_au_per_mg_l"] == 0.0064
+
+
+def test_run_capture_does_not_change_receipt(store):
+    from labfactory import b12_service
+    from test_b12_service import submitted
+
+    order = b12_service.create_order(store, "Sam")["id"]
+    readings = b12_service.save_readings(store, order, "Sam", [0.1020, 0.1024, 0.1028])
+    candidate = submitted(store, order)
+    WorkOrders(store).approve(order, "Casey", candidate.number)
+    b12_service.run_readings(store, order, readings["id"], "Sam", candidate.number)
+    stored = json.loads(store.connection.execute("SELECT receipt FROM b12_results").fetchone()[0])
+    assert set(stored) == {
+        "status", "concentration_mg_l", "mean_absorbance_au", "reason", "work_order_id", "reading_id",
+        "submission", "artifact_digest", "readings_digest", "calibration_id", "calibration", "calibration_digest",
+        "lab_id", "lab_revision", "experiment_id", "experiment_revision", "actor", "approved_by", "worker"}
+
+
+def test_tabular_withheld_run_records_withheld(store):
+    key = _release_tabular(store, _tabular_request())
+    bad = {"submission": 1, "csv_name": "b.csv", "csv": _tabular_request()["csv"].replace("70.123", "71.5"),
+           "control_expected": 9.9, "control_tolerance": 0.0137}
+    receipt = tabular_service.run(store, key, "R", bad)
+    assert receipt["status"] == "withheld"
+    (row,) = _runs(store, "tabular_run")
+    assert row["source_ref"] == str(receipt["id"])
+    body = json.loads(row["body"])
+    assert body["outcome"] == "withheld" and body["data_digest"] == receipt["csv_digest"]
+    assert body["results"] == {"results": []} and body["unit"] == "mg/L original"
+
+
+def test_honey_run_records_run_node(store):
+    from pathlib import Path
+    from labfactory import honey_service
+    from labfactory.agent import AgentTools
+
+    candidate = json.loads((Path(__file__).parents[1] / "examples/honey-analysis.json").read_text())
+    order = honey_service.create_order(store, "R")["id"]
+    AgentTools(store).claim_work_order(order, "Writer")
+    assert AgentTools(store).submit_artifact(order, "Writer", candidate)["passed"]
+    WorkOrders(store).approve(order, "R", 1)
+    receipt = honey_service.run(store, order, "R", [1.4940, 1.4940])
+    withheld = honey_service.run(store, order, "R", [1.4, 1.4], 1)
+    (row,) = [r for r in _runs(store, "honey_run") if r["source_ref"] == str(receipt["id"])]
+    body = json.loads(row["body"])
+    assert body["outcome"] == "estimated" and body["data_digest"] == receipt["readings_digest"]
+    assert body["results"]["moisture_pct"] == 17.0
+    assert json.loads([r for r in _runs(store, "honey_run") if r["source_ref"] == str(withheld["id"])][0]["body"]
+                      )["outcome"] == "withheld"
+    assert (memory.node_id(row["lab_id"], "application", "work_order", order), "ran") in _edges(store, row["id"])

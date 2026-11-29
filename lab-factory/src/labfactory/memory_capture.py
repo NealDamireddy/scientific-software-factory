@@ -163,3 +163,43 @@ def on_app_ready(store: Store, request_id: str) -> None:
                 seen.add(instrument_id)
                 instruments.append((instrument_id, data))
     _record_basis(store, node, lab_id, request_id, None, instruments)
+
+
+def _outcome(source_kind: str, receipt: dict) -> tuple[str, str, dict, str]:
+    if source_kind == "tabular_run":
+        return receipt["status"], receipt["unit"], {"results": receipt["results"]}, receipt["csv_digest"]
+    key, unit, extra = (("concentration_mg_l", "mg/L", "mean_absorbance_au") if source_kind == "b12_result"
+                        else ("moisture_pct", receipt.get("unit", ""), "mean_refractive_index"))
+    value = {key: receipt[key], extra: receipt[extra], "reason": receipt["reason"]}
+    return ("estimated" if receipt[key] is not None else "withheld"), unit, value, receipt["readings_digest"]
+
+
+def _b12_calibration(db: sqlite3.Connection, lab_id: str, project: str | None) -> str:
+    from .b12_analysis import CALIBRATION
+    from .b12_service import _SIM_EXPERIMENT
+    return add_node(db, lab_id=lab_id, kind="calibration", body={**CALIBRATION, "instrument_id": _SIM_EXPERIMENT.instrument_ids[0]},
+                    actor="system", source_kind="builtin", source_ref=CALIBRATION["id"], project_id=project)
+
+
+def on_run(store: Store, source_kind: str, run_ref: str, receipt: dict) -> str:
+    if source_kind not in ("b12_result", "tabular_run", "honey_run"):
+        raise ContextError(f"unknown run source {source_kind}")
+    db = store.connection
+    order_id = receipt["work_order_id"]
+    resource, lab_id, project, fallback = _order_instruments(store, WorkOrders(store).get(order_id))
+    outcome, unit, results, digest = _outcome(source_kind, receipt)
+    body = {"outcome": outcome, "unit": unit, "results": results, "work_order_id": order_id,
+            "submission": receipt["submission"], "actor": receipt["actor"], "approved_by": receipt["approved_by"],
+            "data_digest": digest}
+    run = add_node(db, lab_id=lab_id, kind="run", body=body, actor=receipt["actor"], source_kind=source_kind,
+                   source_ref=run_ref, ref=run_ref, project_id=project)
+    link(db, run, resource, "ran")
+    basis = [row[0] for row in db.execute("SELECT instrument_id FROM memory_release_basis WHERE resource_id=? "
+                                          "ORDER BY instrument_id", (order_id,))]
+    for instrument_id in basis or [key for key, _ in fallback]:
+        link(db, run, instrument_node(db, lab_id, instrument_id), "uses_instrument")
+        if source_kind != "b12_result" and (calibration := current_calibration(db, lab_id, instrument_id)):
+            link(db, run, calibration, "calibrated_with")
+    if source_kind == "b12_result":
+        link(db, run, _b12_calibration(db, lab_id, project), "calibrated_with")
+    return run

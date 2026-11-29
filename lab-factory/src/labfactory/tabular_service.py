@@ -534,4 +534,10 @@ def run(store, order_id, reviewer, request):
         cursor = db.execute("INSERT INTO tabular_runs(work_order_id,submission,batch_digest,actor,receipt) VALUES (?,?,?,?,?)",
                             (order_id, number, batch_digest, reviewer, canonical_json(receipt)))
         row = db.execute("SELECT created_at FROM tabular_runs WHERE id=?", (cursor.lastrowid,)).fetchone()
+        try:
+            from .memory_capture import on_run
+
+            on_run(store, "tabular_run", str(cursor.lastrowid), receipt)
+        except Exception:  # memory must never fail a run
+            pass
         return {**receipt, "id": cursor.lastrowid, "created_at": row["created_at"]}
