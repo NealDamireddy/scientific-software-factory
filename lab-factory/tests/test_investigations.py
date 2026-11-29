@@ -579,6 +579,26 @@ def test_worker_draft_path_pins_library_text(store):
     assert [f["id"] for f in findings if f.get("document_id") == "library:" + CARY_ID] == [CARY_ID]
 
 
+def test_inventory_reports_a_draft_that_failed_three_times_and_recovers_on_retry(store):
+    from labfactory import library, source_drafter, workers
+    workers.seen(store, "Bench worker")
+    _project_lab(store)
+    library.add(store, "Ana", "Wavelength accuracy is checked with the internal filter.", source_id=CARY_ID)
+    order = _procedure(store, CARY_OBJECTIVE)["id"]
+
+    def status():
+        return {r["id"]: r["status"] for r in investigations.resources(store, "proj")}[order]
+
+    assert status() == "in_progress"
+    for attempt in range(1, source_drafter.MAX_ATTEMPTS + 1):
+        job = source_drafter.claim(store)
+        source_drafter.fail(store, order, job["token"], "no model")
+        assert status() == ("failed" if attempt == source_drafter.MAX_ATTEMPTS else "in_progress")
+    assert source_drafter.job_state(store, order)["state"] == "failed"
+    source_drafter.retry(store, order)
+    assert status() == "in_progress"
+
+
 def test_colliding_library_document_is_not_claimed(store):
     from labfactory import library
     from labfactory.context import Document

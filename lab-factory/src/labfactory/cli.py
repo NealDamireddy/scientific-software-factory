@@ -164,7 +164,12 @@ def main(argv: list[str] | None = None) -> int:
         from .worker import main as worker_main
 
         return worker_main(argv[1:])
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args, extra = parser.parse_known_args(argv)
+    if args.group == "worker":
+        parser.error("Put worker first: labfactory worker --url … (see labfactory worker --help).")
+    if extra:
+        parser.error("unrecognized arguments: " + " ".join(extra))
     try:
         if args.group == "serve":
             from .mcp_server import build_server

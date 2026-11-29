@@ -10,14 +10,49 @@ from . import source_drafter, tabular_worker
 from .context import experiment_from_dict, lab_from_dict
 
 MAX_FAILURES = 3
+CHECK_IN_EVERY = 60
+RETRY_DELAYS = (2, 10)
 
 
 def _log(message):
     print(f"Worker: {message}", file=sys.stderr, flush=True)
 
 
-async def draft_step(session, worker):
-    """Claim one queued draft, author it and submit it; a failure is reported to the server, never raised."""
+async def _deliver(session, reconnect, name, args):
+    """Call a tool; a transport error is retried on fresh sessions after each of RETRY_DELAYS, a refusal never is."""
+    try:
+        return await tabular_worker._call(session, name, args)
+    except tabular_worker.Refused:
+        raise
+    except Exception as exc:
+        failure = exc
+    for delay in RETRY_DELAYS if reconnect else ():
+        _log(f"{name} did not get through ({type(failure).__name__}); retrying in {delay} seconds")
+        await asyncio.sleep(delay)
+        try:
+            async with reconnect() as fresh:
+                return await tabular_worker._call(fresh, name, args)
+        except tabular_worker.Refused:
+            raise
+        except Exception as exc:
+            failure = exc
+    raise failure
+
+
+async def _report_failure(session, reconnect, worker, order_id, token, error):
+    try:
+        await _deliver(session, reconnect, "fail_procedure_draft", {
+            "worker": worker, "work_order_id": order_id, "token": token, "error": error})
+    except Exception as exc:
+        _log(f"could not report the failure of {order_id}: {type(exc).__name__}: {exc}")
+
+
+async def draft_step(session, worker, reconnect=None):
+    """Claim one queued draft, author it and submit it.
+
+    A failure is reported to the server, never raised. A finished draft is delivered on fresh sessions from
+    `reconnect` (a callable returning an async context manager) if the connection dropped meanwhile.
+    """
     job = (await tabular_worker._call(session, "claim_procedure_draft", {"worker": worker}))["job"]
     if job is None:
         return False
@@ -27,15 +62,23 @@ async def draft_step(session, worker):
         lab = lab_from_dict(job["lab"])
         experiment = experiment_from_dict(job["experiment"], allow_unassigned=True)
         outcome = await asyncio.to_thread(source_drafter.author, lab, experiment, job["context"])
-        result = await tabular_worker._call(session, "submit_procedure_draft", {
+    except Exception as exc:
+        error = str(exc) or type(exc).__name__
+        _log(f"{order_id} failed: {error}")
+        await _report_failure(session, reconnect, worker, order_id, token, error)
+        return True
+    try:
+        result = await _deliver(session, reconnect, "submit_procedure_draft", {
             "worker": worker, "work_order_id": order_id, "token": token, "outcome": outcome})
         _log(f"submitted {order_id} ({result['state']})")
-    except Exception as exc:
+    except tabular_worker.Refused as exc:
         # A refused submit counts as a failed attempt, exactly like an authoring error.
-        error = str(exc).removeprefix("submit_procedure_draft: ") or type(exc).__name__
+        error = str(exc).removeprefix("submit_procedure_draft: ")
         _log(f"{order_id} failed: {error}")
-        await tabular_worker._call(session, "fail_procedure_draft", {
-            "worker": worker, "work_order_id": order_id, "token": token, "error": error})
+        await _report_failure(session, reconnect, worker, order_id, token, error)
+    except Exception as exc:
+        # The lease expires and the draft is claimed again; nothing was recorded, so no attempt is counted.
+        _log(f"could not deliver the draft of {order_id}: {type(exc).__name__}: {exc}")
     return True
 
 
@@ -55,20 +98,46 @@ async def analysis_step(session, worker, failures):
     return False
 
 
-async def run(url, token, worker, *, interval=5.0, once=False, stop=lambda: False):
-    failures = {}
-    while not stop():
-        busy = False
+async def _check_in(url, token, worker):
+    """Tell the site every CHECK_IN_EVERY seconds that this worker is connected, whatever it is busy with."""
+    while True:
+        await asyncio.sleep(CHECK_IN_EVERY)
         try:
             async with tabular_worker.connect(url, token) as session:
-                busy = await draft_step(session, worker)
-                busy = await analysis_step(session, worker, failures) or busy
+                await tabular_worker._call(session, "worker_check_in", {"worker": worker})
         except Exception as exc:
-            _log(f"{type(exc).__name__}: {exc}")
-        if once:
-            return
-        if not busy:
-            await asyncio.sleep(interval)
+            _log(f"check-in failed: {type(exc).__name__}: {exc}")
+
+
+async def _logged(step, coroutine):
+    try:
+        return await coroutine
+    except Exception as exc:
+        _log(f"{step} failed: {type(exc).__name__}: {exc}")
+        return False
+
+
+async def run(url, token, worker, *, interval=5.0, once=False, stop=lambda: False):
+    failures = {}
+    checking = None if once else asyncio.create_task(_check_in(url, token, worker))
+    try:
+        while not stop():
+            busy = False
+            try:
+                async with tabular_worker.connect(url, token) as session:
+                    busy = await _logged("Drafting", draft_step(
+                        session, worker, lambda: tabular_worker.connect(url, token)))
+                    busy = await _logged("Analysis", analysis_step(session, worker, failures)) or busy
+            except Exception as exc:
+                _log(f"{type(exc).__name__}: {exc}")
+            if once:
+                return
+            if not busy:
+                await asyncio.sleep(interval)
+    finally:
+        if checking:
+            checking.cancel()
+            await asyncio.gather(checking, return_exceptions=True)
 
 
 def main(argv=None):

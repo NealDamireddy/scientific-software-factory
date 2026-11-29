@@ -133,6 +133,11 @@ def _agent_server(run_store, agent_name: str, security: TransportSecuritySetting
         return draft_denied(worker) or await stored(lambda agent: agent.claim_procedure_draft(worker), write=True)
 
     @server.tool()
+    async def worker_check_in(worker: str) -> dict:
+        """Record that you are connected, without claiming anything. Call it while you work on a long task."""
+        return draft_denied(worker) or await stored(lambda agent: agent.worker_check_in(worker), write=True)
+
+    @server.tool()
     async def submit_procedure_draft(worker: str, work_order_id: str, token: str, outcome: dict) -> dict:
         """Submit the authored outcome for a leased draft; the host verifies it before recording it."""
         if denied := draft_denied(worker):

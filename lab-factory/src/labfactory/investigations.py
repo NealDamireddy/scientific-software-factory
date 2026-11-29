@@ -5,7 +5,7 @@ import re
 from uuid import UUID
 
 from . import (analysis_context, analysis_requests, briefing, experiment_catalog, first_draft,
-               procedure_drafts, research_experiments, tabular_service)
+               procedure_drafts, research_experiments, source_drafter, tabular_service)
 from . import library as texts
 from .context import ContextError, Experiment, Lab, canonical_digest, canonical_json, to_dict
 from .store import NotFound
@@ -159,9 +159,13 @@ def resources(store, project, *, include_history=False):
     db = store.connection
     args = (project, project)
     result = []
+    # The first placeholder is the draft attempt limit in the status CASE; the rest are the project members.
     for r in db.execute(f"""
         SELECT o.id, o.objective,
                CASE WHEN d.work_order_id IS NOT NULL THEN 'superseded'
+                    WHEN a.work_order_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM submissions WHERE work_order_id=o.id) AND COALESCE(
+                        (SELECT attempts FROM procedure_author_failures f WHERE f.work_order_id=o.id), 0) >= ?
+                        THEN 'failed'
                     WHEN o.status='in_progress' AND (
                         SELECT json_extract(latest.artifact,'$.needs_input') FROM submissions latest
                         WHERE latest.work_order_id=o.id ORDER BY latest.number DESC LIMIT 1
@@ -173,7 +177,7 @@ def resources(store, project, *, include_history=False):
         LEFT JOIN procedure_drafts d ON d.previous_order=o.id
         LEFT JOIN submissions s ON s.work_order_id=o.id AND s.number=o.released_submission
         WHERE o.kind='procedure' AND o.experiment_id IN {_MEMBERS}
-        ORDER BY o.rowid DESC""", args):
+        ORDER BY o.rowid DESC""", (source_drafter.MAX_ATTEMPTS, *args)):
         result.append(dict(kind="procedure", id=r["id"], title=r["objective"], status=r["status"],
                            automatic=bool(r["automatic"]), submission=r["released_submission"], digest=r["artifact_digest"],
                            **({"next_order": r["next_order"]} if r["next_order"] else {})))

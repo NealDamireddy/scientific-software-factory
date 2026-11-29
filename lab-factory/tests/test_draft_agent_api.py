@@ -20,7 +20,7 @@ from labfactory.workorders import WorkOrders
 
 FIXTURE = Path(__file__).parent / "fixtures" / "procedure_drafts" / "filters.json"
 ORIGIN = "https://lab.example.test"
-NAMES = {"claim_procedure_draft", "submit_procedure_draft", "fail_procedure_draft"}
+NAMES = {"claim_procedure_draft", "submit_procedure_draft", "fail_procedure_draft", "worker_check_in"}
 
 
 @pytest.fixture(autouse=True)
@@ -67,6 +67,14 @@ def test_claim_records_presence_and_returns_a_job(store):
     order_id = _start(store)
     job = AgentTools(store).claim_procedure_draft("Bench worker")["job"]
     assert job["work_order_id"] == order_id and job["token"]
+
+
+def test_check_in_records_presence_and_claims_nothing(store):
+    order_id = _start(store)
+    assert AgentTools(store).worker_check_in("Bench worker") == {"worker": "Bench worker"}
+    assert workers.active(store)[0]["worker"] == "Bench worker"
+    assert source_drafter.job_state(store, order_id)["state"] == "queued"
+    assert "error" in AgentTools(store).worker_check_in("")
 
 
 def test_claim_with_an_invalid_worker_name_is_an_error_result(store):
@@ -168,6 +176,8 @@ def test_hosted_tools_require_the_callers_own_name(hosted):
             done = await call(session, "submit_procedure_draft", {"worker": "agent-a", **args, "outcome": outcome})
             assert done["work_order_id"] == order_id
             assert await call(session, "claim_procedure_draft", {"worker": "agent-a"}) == {"job": None}
+            assert await call(session, "worker_check_in", {"worker": "agent-a"}) == {"worker": "agent-a"}
+            assert "error" in await call(session, "worker_check_in", {"worker": "agent-b"})
 
     asyncio.run(run())
 

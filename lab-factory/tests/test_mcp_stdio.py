@@ -17,7 +17,7 @@ from labfactory.workorders import WorkOrders
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 TOOLS = {"list_work_orders", "get_work_order_context", "claim_work_order", "submit_artifact",
-         "claim_procedure_draft", "submit_procedure_draft", "fail_procedure_draft"}
+         "claim_procedure_draft", "submit_procedure_draft", "fail_procedure_draft", "worker_check_in"}
 
 
 @asynccontextmanager

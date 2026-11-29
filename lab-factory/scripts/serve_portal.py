@@ -81,6 +81,12 @@ def worker_wanted(requested):
     return False
 
 
+def report_worker_stopped(task):
+    """Say so once if the worker task ends with an error while the server keeps running."""
+    if not task.cancelled() and (exc := task.exception()):
+        print(f"Local worker stopped: {type(exc).__name__}: {exc}", flush=True)
+
+
 async def serve_with_worker(port):
     from labfactory import worker
     from labfactory.hosted_auth import token_digest
@@ -95,6 +101,7 @@ async def serve_with_worker(port):
             await asyncio.sleep(0.2)
         await worker.run(f"http://127.0.0.1:{port}/mcp", token, identity, stop=lambda: server.should_exit)
     task = asyncio.create_task(work())
+    task.add_done_callback(report_worker_stopped)
     try:
         await server.serve()
     finally:

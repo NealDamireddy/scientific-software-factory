@@ -2,7 +2,10 @@ import asyncio
 from contextlib import asynccontextmanager
 import importlib.util
 import json
+import math
 from pathlib import Path
+import threading
+import time
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -249,12 +252,17 @@ def test_run_sleeps_only_when_idle_and_stops_on_request(store, monkeypatch):
     sleeps, cycles = [], []
     real = worker.draft_step
 
-    async def counted(session, name):
+    async def counted(session, name, reconnect=None):
         cycles.append(1)
-        return await real(session, name)
+        return await real(session, name, reconnect)
+
+    real_sleep = asyncio.sleep
 
     async def sleep(seconds):
-        sleeps.append(seconds)
+        if seconds == worker.CHECK_IN_EVERY:
+            await real_sleep(3600)  # the check-in task waits here until run cancels it
+        else:
+            sleeps.append(seconds)
 
     monkeypatch.setattr(tabular_worker, "connect", connect)
     monkeypatch.setattr(worker, "draft_step", counted)
@@ -269,13 +277,244 @@ def test_run_survives_an_error_inside_a_cycle(monkeypatch, capsys):
     async def connect(url, token):
         yield None
 
-    async def broken(session, name):
+    async def broken(session, name, reconnect=None):
         raise RuntimeError("claim_procedure_draft failed")
 
     monkeypatch.setattr(tabular_worker, "connect", connect)
     monkeypatch.setattr(worker, "draft_step", broken)
     run(worker.run("http://127.0.0.1:1/mcp", "token", "Author", once=True))
     assert "claim_procedure_draft failed" in capsys.readouterr().err
+
+
+class Flaky(Session):
+    """A session whose named tools raise a transport error for the first `fail[name]` calls."""
+
+    def __init__(self, store, **fail):
+        super().__init__(store)
+        self.fail = fail
+
+    async def call_tool(self, name, args):
+        if self.fail.get(name, 0) > 0:
+            self.fail[name] -= 1
+            self.calls.append(name)
+            raise OSError("connection reset")
+        return await super().call_tool(name, args)
+
+
+def reconnecting(*sessions):
+    """A reconnect callable that hands out the given sessions in turn and records how often it was used."""
+    queue, opened = list(sessions), []
+
+    @asynccontextmanager
+    async def connect():
+        opened.append(1)
+        yield queue.pop(0)
+
+    connect.opened = opened
+    return connect
+
+
+@pytest.fixture
+def delays(monkeypatch):
+    waited = []
+
+    async def sleep(seconds):
+        waited.append(seconds)
+
+    monkeypatch.setattr(worker.asyncio, "sleep", sleep)
+    return waited
+
+
+def count_authoring(monkeypatch):
+    authored, real = [], source_drafter.author
+    monkeypatch.setattr(source_drafter, "author", lambda *a: authored.append(1) or real(*a))
+    return authored
+
+
+def test_a_dropped_submit_is_retried_on_a_fresh_session_and_authors_once(store, monkeypatch, delays):
+    order_id = start_draft(store)
+    authored = count_authoring(monkeypatch)
+    fresh = Session(store)
+    reconnect = reconnecting(fresh)
+    assert run(worker.draft_step(Flaky(store, submit_procedure_draft=1), "Bench worker", reconnect)) is True
+    assert WorkOrders(store).submission(order_id) is not None
+    assert authored == [1] and fresh.calls == ["submit_procedure_draft"] and delays == [2]
+
+
+def test_a_refused_submit_is_not_retried(store, monkeypatch, delays):
+    order_id = start_draft(store)
+    real = source_drafter.author
+    monkeypatch.setattr(source_drafter, "author", lambda *a: {**real(*a), "candidate": {"steps": []}})
+    reconnect = reconnecting()
+    assert run(worker.draft_step(Session(store), "Bench worker", reconnect)) is True
+    assert reconnect.opened == [] and delays == []
+    state = job_state(store, order_id)
+    assert state["attempts"] == 1 and WorkOrders(store).submission(order_id) is None
+
+
+def test_a_submit_that_never_gets_through_leaves_the_attempts_alone(store, monkeypatch, delays, capsys):
+    order_id = start_draft(store)
+    authored = count_authoring(monkeypatch)
+    first = Flaky(store, submit_procedure_draft=math.inf)
+    later = [Flaky(store, submit_procedure_draft=math.inf), Flaky(store, submit_procedure_draft=math.inf)]
+    reconnect = reconnecting(*later)
+    assert run(worker.draft_step(first, "Bench worker", reconnect)) is True
+    assert delays == list(worker.RETRY_DELAYS) == [2, 10]
+    assert authored == [1] and len(reconnect.opened) == 2
+    assert all("fail_procedure_draft" not in s.calls for s in [first, *later])
+    assert job_state(store, order_id) == {"state": "running", "attempts": 0, "error": None}
+    assert "secret" not in capsys.readouterr().err
+
+
+def test_without_reconnect_a_failed_delivery_is_tried_once(store, monkeypatch, delays):
+    order_id = start_draft(store)
+    session = Flaky(store, submit_procedure_draft=math.inf)
+    assert run(worker.draft_step(session, "Bench worker")) is True
+    assert delays == [] and session.calls.count("submit_procedure_draft") == 1
+    assert "fail_procedure_draft" not in session.calls
+    assert job_state(store, order_id)["attempts"] == 0
+
+
+def test_a_dropped_failure_report_is_retried_on_a_fresh_session(store, monkeypatch, delays):
+    order_id = start_draft(store)
+    monkeypatch.setattr(source_drafter, "author", lambda *a: (_ for _ in ()).throw(RuntimeError("no model")))
+    fresh = Session(store)
+    assert run(worker.draft_step(Flaky(store, fail_procedure_draft=1), "Bench worker", reconnecting(fresh))) is True
+    assert fresh.calls == ["fail_procedure_draft"] and delays == [2]
+    state = job_state(store, order_id)
+    assert state["attempts"] == 1 and state["error"] == "no model"
+
+
+def test_a_refusal_is_a_runtime_error_and_a_tool_error_is_not_one_of_its_kind():
+    def reply(**fields):
+        return SimpleNamespace(content=[SimpleNamespace(text=json.dumps(fields))], **{"isError": False})
+
+    class Fixed:
+        def __init__(self, response):
+            self.response = response
+
+        async def call_tool(self, name, args):
+            return self.response
+
+    with pytest.raises(tabular_worker.Refused, match="submit_procedure_draft: nope") as caught:
+        run(tabular_worker._call(Fixed(reply(error="nope")), "submit_procedure_draft", {}))
+    assert isinstance(caught.value, RuntimeError)
+    failed = SimpleNamespace(isError=True, content=[])
+    with pytest.raises(RuntimeError) as caught:
+        run(tabular_worker._call(Fixed(failed), "claim_procedure_draft", {}))
+    assert not isinstance(caught.value, tabular_worker.Refused)
+
+
+def test_run_checks_in_while_a_draft_is_being_authored(store, monkeypatch):
+    start_draft(store)
+    started, release, sessions = threading.Event(), threading.Event(), []
+    real_sleep, real_author = asyncio.sleep, source_drafter.author
+
+    def slow_author(lab, exp, context):
+        started.set()
+        assert release.wait(10)
+        return real_author(lab, exp, context)
+
+    @asynccontextmanager
+    async def connect(url, token):
+        sessions.append(Session(store))
+        yield sessions[-1]
+
+    async def sleep(seconds):
+        await real_sleep(0.01)
+
+    monkeypatch.setattr(tabular_worker, "connect", connect)
+    monkeypatch.setattr(source_drafter, "author", slow_author)
+    monkeypatch.setattr(worker.asyncio, "sleep", sleep)
+
+    async def scenario():
+        finished = []
+        task = asyncio.create_task(worker.run("http://127.0.0.1:1/mcp", "token", "Author", stop=lambda: bool(finished)))
+        try:
+            while not started.is_set():
+                await real_sleep(0.01)
+            with store.transaction() as db:
+                db.execute("UPDATE worker_heartbeats SET seen_at = unixepoch() - 400")
+            assert not workers.any_active(store)
+            for _ in range(300):
+                if workers.any_active(store):
+                    break
+                await real_sleep(0.01)
+            assert workers.any_active(store)
+            claims = sum(s.calls.count("claim_procedure_draft") for s in sessions)
+            assert claims == 1 and ["worker_check_in"] in [s.calls for s in sessions]
+        finally:
+            release.set()
+            finished.append(1)
+            await task
+
+    run(scenario())
+
+
+def test_a_failing_check_in_is_logged_and_does_not_stop_the_loop(store, monkeypatch, capsys):
+    class Failing(Session):
+        async def call_tool(self, name, args):
+            if name == "worker_check_in":
+                attempts.append(1)
+                raise OSError("dropped")
+            return await super().call_tool(name, args)
+
+    @asynccontextmanager
+    async def connect(url, token):
+        yield Failing(store)
+
+    attempts, cycles, real_sleep = [], [], asyncio.sleep
+    real = worker.draft_step
+
+    async def counted(session, name, reconnect=None):
+        cycles.append(1)
+        return await real(session, name, reconnect)
+
+    async def sleep(seconds):
+        await real_sleep(0.01)
+
+    monkeypatch.setattr(tabular_worker, "connect", connect)
+    monkeypatch.setattr(worker, "draft_step", counted)
+    monkeypatch.setattr(worker.asyncio, "sleep", sleep)
+    deadline = time.monotonic() + 5
+    run(worker.run("http://127.0.0.1:1/mcp", "token", "Author",
+                   stop=lambda: len(attempts) >= 2 and len(cycles) >= 3 or time.monotonic() > deadline))
+    err = capsys.readouterr().err
+    assert len(attempts) >= 2 and len(cycles) >= 3
+    assert "check-in" in err and "dropped" in err and "token" not in err.replace("check-in", "")
+
+
+def test_run_without_a_loop_starts_no_check_in(store, monkeypatch):
+    session = Session(store)
+
+    @asynccontextmanager
+    async def connect(url, token):
+        yield session
+
+    monkeypatch.setattr(tabular_worker, "connect", connect)
+    run(worker.run("http://127.0.0.1:1/mcp", "token", "Author", once=True))
+    assert "worker_check_in" not in session.calls
+
+
+def test_a_failing_draft_step_does_not_skip_the_analysis_step(monkeypatch, capsys):
+    @asynccontextmanager
+    async def connect(url, token):
+        yield None
+
+    ran = []
+
+    async def broken(session, name, reconnect=None):
+        raise RuntimeError("draft claim failed")
+
+    async def analysis(session, name, failures):
+        ran.append(1)
+        return False
+
+    monkeypatch.setattr(tabular_worker, "connect", connect)
+    monkeypatch.setattr(worker, "draft_step", broken)
+    monkeypatch.setattr(worker, "analysis_step", analysis)
+    run(worker.run("http://127.0.0.1:1/mcp", "token", "Author", once=True))
+    assert ran == [1] and "draft claim failed" in capsys.readouterr().err
 
 
 def test_main_requires_a_token(monkeypatch):
@@ -313,6 +552,20 @@ def test_cli_has_a_worker_subcommand(capsys):
     assert "--token-file" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("rest", [["worker"], ["worker", "--url", "https://lab.example/mcp"]])
+def test_cli_worker_after_a_global_option_is_a_usage_error(rest, tmp_path, capsys):
+    with pytest.raises(SystemExit) as exit:
+        cli_main(["--db", str(tmp_path / "x.db"), *rest])
+    assert exit.value.code == 2
+    assert "Put worker first: labfactory worker --url … (see labfactory worker --help)." in capsys.readouterr().err
+
+
+def test_cli_still_rejects_unknown_arguments(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exit:
+        cli_main(["--db", str(tmp_path / "x.db"), "wo", "list", "--bogus"])
+    assert exit.value.code == 2 and "unrecognized arguments: --bogus" in capsys.readouterr().err
+
+
 @pytest.fixture
 def launcher():
     path = Path(__file__).resolve().parents[1] / "scripts" / "serve_portal.py"
@@ -347,3 +600,29 @@ def test_launcher_without_worker_serves_as_before(launcher, monkeypatch, tmp_pat
     monkeypatch.setattr(source_drafter, "cli_signed_in", lambda: pytest.fail("CLI checked"))
     launcher.serve(tmp_path / "portal.sqlite3", 4196)
     assert served == [(launcher.local_application, {"host": "127.0.0.1", "port": 4196})]
+
+
+class FakeServer:
+    """A uvicorn.Server stand-in that is up at once and serves for a moment."""
+
+    def __init__(self, config):
+        self.started, self.should_exit = True, False
+
+    async def serve(self):
+        await asyncio.sleep(0.05)
+
+
+@pytest.mark.parametrize("failure, printed", [
+    (RuntimeError("boom"), "Local worker stopped: RuntimeError: boom\n"), (None, "")])
+def test_launcher_says_when_its_worker_task_dies(launcher, monkeypatch, capsys, failure, printed):
+    async def finished(*a, **kw):
+        if failure:
+            raise failure
+        await asyncio.sleep(3600)  # still running when the server stops; cancelled quietly
+
+    monkeypatch.setenv("LABFACTORY_AGENTS", "{}")
+    monkeypatch.setattr(launcher.uvicorn, "Config", lambda *a, **kw: None)
+    monkeypatch.setattr(launcher.uvicorn, "Server", FakeServer)
+    monkeypatch.setattr(worker, "run", finished)
+    run(launcher.serve_with_worker(4196))
+    assert capsys.readouterr().out == printed

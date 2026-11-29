@@ -36,8 +36,8 @@ def main():
     plist = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
     plist.parent.mkdir(parents=True, exist_ok=True)
     config = {
-        "Label": LABEL, "StartInterval": 90, "RunAtLoad": True, "ProcessType": "Background",
-        "ProgramArguments": [python, "-I", "-m", "labfactory.worker", "--once", "--url", args.url,
+        "Label": LABEL, "RunAtLoad": True, "KeepAlive": True, "ProcessType": "Background",
+        "ProgramArguments": [python, "-I", "-m", "labfactory.worker", "--url", args.url,
                              "--worker", args.worker, "--token-file", str(token)],
         "WorkingDirectory": str(root), "StandardOutPath": str(logs / "author.log"),
         "StandardErrorPath": str(logs / "author-errors.log"),
@@ -52,7 +52,7 @@ def main():
         subprocess.run(["launchctl", "bootout", domain + "/" + LABEL], check=True)
     plist.write_bytes(plistlib.dumps(config))
     subprocess.run(["launchctl", "bootstrap", domain, str(plist)], check=True)
-    print(f"Installed {LABEL} for {revision[:12]}. Checks the shared queue every 90 seconds.")
+    print(f"Installed {LABEL} for {revision[:12]}. The worker runs continuously and is restarted if it stops.")
 
 
 if __name__ == "__main__":

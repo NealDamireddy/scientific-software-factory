@@ -81,6 +81,10 @@ def generate(context, feedback=None):
     return {"needs_input": question} if question.strip() else answer
 
 
+class Refused(RuntimeError):
+    """The server answered a tool call with an error result (a refusal), not a transport failure."""
+
+
 async def _call(session, name, args):
     response = await session.call_tool(name, args)
     if response.isError:
@@ -89,7 +93,7 @@ async def _call(session, name, args):
     for item in items:
         # A draft's job state carries its last stored error beside "state"; that is a result, not a refusal.
         if isinstance(item, dict) and "error" in item and "state" not in item:
-            raise RuntimeError(f"{name}: {item['error']}")
+            raise Refused(f"{name}: {item['error']}")
     return items if name == "list_work_orders" else items[0]
 
 

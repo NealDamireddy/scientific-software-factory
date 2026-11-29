@@ -186,6 +186,11 @@ class AgentTools:
         return {"job": source_drafter.claim(self._store)}
 
     @_return_draft_errors
+    def worker_check_in(self, worker: str) -> dict:
+        workers.seen(self._store, worker)
+        return {"worker": worker}
+
+    @_return_draft_errors
     def submit_procedure_draft(self, worker: str, work_order_id: str, token: str, outcome: dict) -> dict:
         state = source_drafter.commit(self._store, work_order_id, token, outcome)
         return {"state": state["state"], "work_order_id": work_order_id}

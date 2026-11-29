@@ -42,6 +42,12 @@ def build_server(db_path: str) -> FastMCP:
             return AgentTools(store).claim_procedure_draft(worker)
 
     @server.tool()
+    def worker_check_in(worker: str) -> dict:
+        """Record that you are connected, without claiming anything. Call it while you work on a long task."""
+        with Store(db_path) as store:
+            return AgentTools(store).worker_check_in(worker)
+
+    @server.tool()
     def submit_procedure_draft(worker: str, work_order_id: str, token: str, outcome: dict) -> dict:
         """Submit the authored outcome for a leased draft; the host verifies it before recording it."""
         with Store(db_path) as store:
