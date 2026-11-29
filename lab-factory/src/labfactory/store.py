@@ -1,6 +1,6 @@
 """SQLite storage for immutable lab and experiment revisions."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 import json
@@ -148,6 +148,24 @@ _SCHEMA = {
         work_order_id TEXT PRIMARY KEY REFERENCES work_orders(id), briefing TEXT NOT NULL
     )
     """,
+    "library_texts": """
+    CREATE TABLE IF NOT EXISTS library_texts (digest TEXT PRIMARY KEY, text TEXT NOT NULL)
+    """,
+    "library_entries": """
+    CREATE TABLE IF NOT EXISTS library_entries (
+        id INTEGER PRIMARY KEY, source_id TEXT NOT NULL, scope TEXT NOT NULL, revision INTEGER NOT NULL,
+        kind TEXT NOT NULL, title TEXT NOT NULL, origin TEXT NOT NULL,
+        text_digest TEXT NOT NULL REFERENCES library_texts(digest), contributed_by TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE (source_id, scope, revision)
+    )
+    """,
+    "work_order_library": """
+    CREATE TABLE IF NOT EXISTS work_order_library (
+        work_order_id TEXT NOT NULL REFERENCES work_orders(id), document_id TEXT NOT NULL,
+        entry_id INTEGER NOT NULL REFERENCES library_entries(id), position INTEGER NOT NULL,
+        PRIMARY KEY (work_order_id, document_id)
+    )
+    """,
     "b12_readings": """
     CREATE TABLE IF NOT EXISTS b12_readings (
         id INTEGER PRIMARY KEY, work_order_id TEXT NOT NULL REFERENCES work_orders(id),
@@ -227,7 +245,19 @@ def _record_data(record: Lab | Experiment) -> dict:
 
 
 class Store:
+    storage_errors = (sqlite3.Error,)
+    omit_optional_writes = False
+    attempted_optional_write = False
+
+    def include_optional_write(self) -> bool:
+        """Register an optional write that a capacity-limited snapshot may omit on replay."""
+        if self.omit_optional_writes:
+            return False
+        self.attempted_optional_write = True
+        return True
+
     def __init__(self, path: str | os.PathLike):
+        self._after_commit: list[Callable[[], None]] = []
         self.connection = sqlite3.connect(path, isolation_level=None, timeout=5.0)
         self.connection.row_factory = sqlite3.Row
         try:
@@ -290,22 +320,40 @@ class Store:
         ).fetchone()
         return json.loads(row["snapshot"]) if row is not None else None
 
+    def after_commit(self, operation: Callable[[], None]) -> None:
+        """Run a database-only follow-up once the current write transaction succeeds."""
+        self._after_commit.append(operation)
+
+    def _run_after_commit(self) -> None:
+        pending, self._after_commit = self._after_commit, []
+        for operation in pending:
+            operation()
+
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         if self.connection.in_transaction:
             # Context seeding and creating its first order form one atomic write.
+            pending = len(self._after_commit)
             self.connection.execute("SAVEPOINT nested_store_write")
             try:
                 yield self.connection
             except BaseException:
-                self.connection.execute("ROLLBACK TO nested_store_write")
+                del self._after_commit[pending:]
+                if self.connection.in_transaction:
+                    self.connection.execute("ROLLBACK TO nested_store_write")
                 raise
             finally:
-                self.connection.execute("RELEASE nested_store_write")
+                if self.connection.in_transaction:
+                    self.connection.execute("RELEASE nested_store_write")
             return
         self.connection.execute("BEGIN IMMEDIATE")
-        with self.connection:
-            yield self.connection
+        try:
+            with self.connection:
+                yield self.connection
+        except BaseException:
+            self._after_commit.clear()
+            raise
+        self._run_after_commit()
 
     @contextmanager
     def read_transaction(self) -> Iterator[sqlite3.Connection]:
