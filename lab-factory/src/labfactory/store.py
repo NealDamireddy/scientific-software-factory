@@ -211,6 +211,64 @@ _SCHEMA = {
         FOREIGN KEY (work_order_id, submission) REFERENCES submissions(work_order_id, number)
     )
     """,
+    "memory_nodes": """
+    CREATE TABLE IF NOT EXISTS memory_nodes (
+        id TEXT PRIMARY KEY, lab_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('instrument','protocol','application','run','calibration','note','maintenance','convention','person')),
+        ref TEXT, project_id TEXT, source_kind TEXT NOT NULL, source_ref TEXT NOT NULL, source_digest TEXT,
+        body TEXT NOT NULL, actor TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "memory_nodes_lab": "CREATE INDEX IF NOT EXISTS memory_nodes_lab ON memory_nodes(lab_id, kind, ref)",
+    "memory_edges": """
+    CREATE TABLE IF NOT EXISTS memory_edges (
+        src TEXT NOT NULL REFERENCES memory_nodes(id), dst TEXT NOT NULL REFERENCES memory_nodes(id),
+        kind TEXT NOT NULL CHECK (kind IN ('uses_instrument','ran','calibrated_with','calibrates','about','supersedes','derived_from','performed_by','in_project')),
+        ref TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (src, dst, kind, ref)
+    )
+    """,
+    "memory_edges_dst": "CREATE INDEX IF NOT EXISTS memory_edges_dst ON memory_edges(dst, kind)",
+    "memory_reviews": """
+    CREATE TABLE IF NOT EXISTS memory_reviews (
+        id INTEGER PRIMARY KEY, node_id TEXT NOT NULL REFERENCES memory_nodes(id),
+        decision TEXT NOT NULL CHECK (decision IN ('verified','dismissed','retired')),
+        actor TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', lab_revision INTEGER,
+        at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "memory_reviews_node": "CREATE INDEX IF NOT EXISTS memory_reviews_node ON memory_reviews(node_id, id)",
+    "memory_stewards": """
+    CREATE TABLE IF NOT EXISTS memory_stewards (
+        lab_id TEXT NOT NULL, person TEXT NOT NULL, added_by TEXT NOT NULL,
+        at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (lab_id, person)
+    )
+    """,
+    "memory_release_basis": """
+    CREATE TABLE IF NOT EXISTS memory_release_basis (
+        resource_id TEXT NOT NULL, submission INTEGER, instrument_id TEXT NOT NULL,
+        instrument_digest TEXT, calibration_node TEXT,
+        recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (resource_id, instrument_id)
+    )
+    """,
+    "memory_reuse_decisions": """
+    CREATE TABLE IF NOT EXISTS memory_reuse_decisions (
+        id INTEGER PRIMARY KEY, resource_id TEXT NOT NULL, target_project TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK (decision IN ('allow','deny')), warnings_digest TEXT,
+        actor TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "memory_reuse_requests": """
+    CREATE TABLE IF NOT EXISTS memory_reuse_requests (
+        resource_id TEXT NOT NULL, target_project TEXT NOT NULL, requested_by TEXT NOT NULL,
+        at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (resource_id, target_project)
+    )
+    """,
+    "memory_files": """
+    CREATE TABLE IF NOT EXISTS memory_files (
+        digest TEXT PRIMARY KEY, name TEXT, size INTEGER, data BLOB NOT NULL
+    )
+    """,
 }
 
 
