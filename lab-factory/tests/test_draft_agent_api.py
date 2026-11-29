@@ -121,6 +121,15 @@ def test_fail_counts_the_attempt(store):
         {"state": "queued", "attempts": 1, "error": "boom"}
 
 
+def test_fail_after_the_draft_was_recorded_still_returns_an_object(store):
+    order_id = _start(store)
+    tools = AgentTools(store)
+    job = tools.claim_procedure_draft("Bench worker")["job"]
+    tools.submit_procedure_draft("Bench worker", order_id, job["token"], source_drafter.author(*_rebuilt(job)))
+    assert tools.fail_procedure_draft("Bench worker", order_id, job["token"], "late") == \
+        {"state": None, "attempts": 0, "error": None}
+
+
 @asynccontextmanager
 async def hosted_session(app, token):
     transport = httpx.ASGITransport(app=app)
@@ -180,6 +189,32 @@ def test_hosted_tools_require_the_callers_own_name(hosted):
             assert "error" in await call(session, "worker_check_in", {"worker": "agent-b"})
 
     asyncio.run(run())
+
+
+def test_fail_after_the_draft_was_recorded_returns_an_object_on_both_transports(hosted, tmp_path):
+    app, _, order_id = hosted
+    stale = {"state": None, "attempts": 0, "error": None}
+
+    async def run(session, worker):
+        job = (await call(session, "claim_procedure_draft", {"worker": worker}))["job"]
+        args = {"worker": worker, "work_order_id": job["work_order_id"], "token": job["token"]}
+        outcome = source_drafter.author(*_rebuilt(job))
+        assert (await call(session, "submit_procedure_draft", {**args, "outcome": outcome}))["state"]
+        assert await call(session, "fail_procedure_draft", {**args, "error": "late"}) == stale
+
+    async def both():
+        async with hosted_session(app, "token-a") as session:
+            await run(session, "agent-a")
+        path = tmp_path / "stdio.db"
+        with Store(path) as store:
+            _start(store)
+        params = StdioServerParameters(command=sys.executable, args=["-m", "labfactory", "--db", str(path), "serve"])
+        async with stdio_client(params) as (reader, writer):
+            async with ClientSession(reader, writer) as session:
+                await session.initialize()
+                await run(session, "Bench worker")
+
+    asyncio.run(both())
 
 
 def test_tools_are_listed_on_both_transports(hosted, tmp_path):

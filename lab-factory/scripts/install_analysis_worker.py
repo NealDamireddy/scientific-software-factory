@@ -38,7 +38,8 @@ def main():
     config = {
         "Label": LABEL, "RunAtLoad": True, "KeepAlive": True, "ProcessType": "Background",
         "ProgramArguments": [python, "-I", "-m", "labfactory.worker", "--url", args.url,
-                             "--worker", args.worker, "--token-file", str(token)],
+                             "--worker", args.worker, "--token-file", str(token),
+                             "--interval", "20"],
         "WorkingDirectory": str(root), "StandardOutPath": str(logs / "author.log"),
         "StandardErrorPath": str(logs / "author-errors.log"),
         "EnvironmentVariables": {"HOME": str(Path.home()), "PATH": f"{Path(codex).parent}:/usr/bin:/bin:/usr/sbin:/sbin"},

@@ -77,8 +77,11 @@ async def draft_step(session, worker, reconnect=None):
         _log(f"{order_id} failed: {error}")
         await _report_failure(session, reconnect, worker, order_id, token, error)
     except Exception as exc:
-        # The lease expires and the draft is claimed again; nothing was recorded, so no attempt is counted.
+        # If the submit was committed the token is stale and this changes nothing; if the server keeps erroring
+        # it counts the attempt; if the site is unreachable the report fails too and the lease simply expires.
         _log(f"could not deliver the draft of {order_id}: {type(exc).__name__}: {exc}")
+        await _report_failure(session, reconnect, worker, order_id, token,
+                              f"The draft could not be delivered: {type(exc).__name__}")
     return True
 
 

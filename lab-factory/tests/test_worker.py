@@ -352,7 +352,7 @@ def test_a_refused_submit_is_not_retried(store, monkeypatch, delays):
     assert state["attempts"] == 1 and WorkOrders(store).submission(order_id) is None
 
 
-def test_a_submit_that_never_gets_through_leaves_the_attempts_alone(store, monkeypatch, delays, capsys):
+def test_a_submit_that_never_gets_through_counts_one_attempt(store, monkeypatch, delays, capsys):
     order_id = start_draft(store)
     authored = count_authoring(monkeypatch)
     first = Flaky(store, submit_procedure_draft=math.inf)
@@ -361,9 +361,23 @@ def test_a_submit_that_never_gets_through_leaves_the_attempts_alone(store, monke
     assert run(worker.draft_step(first, "Bench worker", reconnect)) is True
     assert delays == list(worker.RETRY_DELAYS) == [2, 10]
     assert authored == [1] and len(reconnect.opened) == 2
-    assert all("fail_procedure_draft" not in s.calls for s in [first, *later])
-    assert job_state(store, order_id) == {"state": "running", "attempts": 0, "error": None}
+    assert first.calls.count("fail_procedure_draft") == 1
+    assert all("fail_procedure_draft" not in s.calls for s in later)
+    assert job_state(store, order_id) == {"state": "queued", "attempts": 1,
+                                          "error": "The draft could not be delivered: OSError"}
+    assert WorkOrders(store).submission(order_id) is None
     assert "secret" not in capsys.readouterr().err
+
+
+def test_nothing_is_counted_when_the_site_cannot_be_reached_at_all(store, monkeypatch, delays, capsys):
+    order_id = start_draft(store)
+    down = dict(submit_procedure_draft=math.inf, fail_procedure_draft=math.inf)
+    first, later = Flaky(store, **down), [Flaky(store, **down) for _ in range(4)]
+    reconnect = reconnecting(*later)
+    assert run(worker.draft_step(first, "Bench worker", reconnect)) is True
+    assert delays == [2, 10, 2, 10] and len(reconnect.opened) == 4
+    assert job_state(store, order_id) == {"state": "running", "attempts": 0, "error": None}
+    assert f"could not report the failure of {order_id}" in capsys.readouterr().err
 
 
 def test_without_reconnect_a_failed_delivery_is_tried_once(store, monkeypatch, delays):
@@ -371,8 +385,8 @@ def test_without_reconnect_a_failed_delivery_is_tried_once(store, monkeypatch, d
     session = Flaky(store, submit_procedure_draft=math.inf)
     assert run(worker.draft_step(session, "Bench worker")) is True
     assert delays == [] and session.calls.count("submit_procedure_draft") == 1
-    assert "fail_procedure_draft" not in session.calls
-    assert job_state(store, order_id)["attempts"] == 0
+    assert session.calls.count("fail_procedure_draft") == 1
+    assert job_state(store, order_id)["attempts"] == 1
 
 
 def test_a_dropped_failure_report_is_retried_on_a_fresh_session(store, monkeypatch, delays):
@@ -403,6 +417,15 @@ def test_a_refusal_is_a_runtime_error_and_a_tool_error_is_not_one_of_its_kind():
     with pytest.raises(RuntimeError) as caught:
         run(tabular_worker._call(Fixed(failed), "claim_procedure_draft", {}))
     assert not isinstance(caught.value, tabular_worker.Refused)
+
+
+def test_a_tool_that_returns_no_content_gives_none():
+    class Empty:
+        async def call_tool(self, name, args):
+            return SimpleNamespace(isError=False, content=[])
+
+    assert run(tabular_worker._call(Empty(), "fail_procedure_draft", {})) is None
+    assert run(tabular_worker._call(Empty(), "list_work_orders", {})) == []
 
 
 def test_run_checks_in_while_a_draft_is_being_authored(store, monkeypatch):

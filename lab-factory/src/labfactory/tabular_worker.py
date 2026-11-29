@@ -94,7 +94,7 @@ async def _call(session, name, args):
         # A draft's job state carries its last stored error beside "state"; that is a result, not a refusal.
         if isinstance(item, dict) and "error" in item and "state" not in item:
             raise Refused(f"{name}: {item['error']}")
-    return items if name == "list_work_orders" else items[0]
+    return items if name == "list_work_orders" else items[0] if items else None
 
 
 async def _take(session, order, args):

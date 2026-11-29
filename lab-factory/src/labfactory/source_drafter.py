@@ -125,13 +125,18 @@ def _context(store, order_id):
 
 
 def _acquire(store, order_id, token):
+    if store.connection.execute("SELECT 1 FROM procedure_author_jobs WHERE work_order_id=?",
+                                (order_id,)).fetchone() is None:
+        return None
+    # Build the context first: if it cannot be built, no lease is written that no worker would receive.
+    work = _context(store, order_id)
     changed = store.connection.execute(
         """UPDATE procedure_author_jobs SET token=?, expires=unixepoch()+?
            WHERE work_order_id=? AND (token IS NULL OR expires < unixepoch())
            AND NOT EXISTS (SELECT 1 FROM submissions WHERE work_order_id=?)
            AND COALESCE((SELECT attempts FROM procedure_author_failures WHERE work_order_id=?), 0) < ?""",
         (token, TIMEOUT * 16 + 60, order_id, order_id, order_id, MAX_ATTEMPTS))
-    return _context(store, order_id) if changed.rowcount == 1 else None
+    return work if changed.rowcount == 1 else None
 
 
 def _problems(candidate, lab, exp, context):
@@ -309,6 +314,25 @@ def _held(store, order_id, token):
     return bool(token) and row is not None and row["token"] == token and WorkOrders(store).submission(order_id) is None
 
 
+def _review_problems(candidate, outcome, lab, exp):
+    """The decision and paper checks WorkOrders.submit will run from the rows commit saves.
+
+    They are computed from the outcome, through the same JSON round trip the saved rows take, so a draft
+    that would be recorded as a failed submission is refused before anything is written.
+    """
+    try:
+        plan = json.loads(json.dumps(outcome["plan"]))
+        decisions = json.loads(json.dumps(outcome.get("decision_report")))
+        results = decision_evidence.checks(candidate, plan, decisions)
+        if paper_review.paper_ids(lab, exp):
+            report = outcome.get("paper_report")
+            report = json.loads(json.dumps(report)) if report is not None else []
+            results.extend(paper_review.coverage_checks(parse_artifact("procedure", candidate), lab, exp, report))
+    except (TypeError, KeyError, ValueError, AttributeError, IndexError, ArtifactError):
+        return ["the review reports are missing or malformed"]
+    return [f"{r.name}: {r.detail}" for r in results if not r.passed]
+
+
 def commit(store, work_order_id, token, outcome):
     """Verify one authored outcome and record it as the order's submission."""
     from .first_draft import detail
@@ -321,6 +345,8 @@ def commit(store, work_order_id, token, outcome):
         raise WorkOrderError("The draft failed verification: the outcome is malformed.")
     lab, exp, context = _context(store, work_order_id)
     problems = _problems(candidate, lab, exp, context)
+    if not problems and "steps" in candidate:
+        problems = _review_problems(candidate, outcome, lab, exp)
     if problems:
         raise WorkOrderError("The draft failed verification: " + "; ".join(problems))
     report = outcome.get("paper_report")

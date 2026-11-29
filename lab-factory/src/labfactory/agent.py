@@ -197,4 +197,6 @@ class AgentTools:
 
     @_return_draft_errors
     def fail_procedure_draft(self, worker: str, work_order_id: str, token: str, error: str) -> dict:
-        return source_drafter.fail(self._store, work_order_id, token, error)
+        # Once a submission exists there is no job state; a stale token must still get an answer.
+        return (source_drafter.fail(self._store, work_order_id, token, error)
+                or {"state": None, "attempts": 0, "error": None})
