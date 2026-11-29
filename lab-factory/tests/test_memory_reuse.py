@@ -29,9 +29,6 @@ def lab(store, uvvis_lab_dict):
     memory.add_steward(store, LAB, "pi", "pi")
     a = investigations.register(store, "Vitamin study", lab_id=LAB)["id"]
     b = investigations.register(store, "Riboflavin study", lab_id=LAB)["id"]
-    for project in (a, b):
-        root, _ = store.get_experiment(project)
-        store.put_experiment(replace(root, instrument_ids=("uvvis-1",)), allow_unassigned=True)
     order = _release_procedure(store, a, "Optical handling")
     return SimpleNamespace(a=a, b=b, order=order, data=uvvis_lab_dict)
 
@@ -145,6 +142,13 @@ def test_investigation_waits_for_steward(store, lab):
     _change_firmware(store, lab.data)
     req = dict(project_id=lab.b, objective="Optical handling", request_id=str(uuid4()), choices={})
     result = investigations.resolve(store, "Reviewer", req)
+    assert result["field"] == "procedure"
+    assert result["question"] == (
+        "A lab steward must decide whether Optical handling from Vitamin study can be reused here "
+        "(Instrument uvvis-1 changed since release (firmware, limits or commands).). "
+        "Ask your PI, then submit again, or create a new one.")
+    assert result["options"] == [{"id": lab.order, "title": "Use Optical handling once the PI allows it"},
+                                 {"id": "new", "title": "Create a new procedure instead"}]
     assert result["message"] == "A lab steward must decide whether this work from another project can be reused here."
     waiting, = result["needs_decision"]
     assert (waiting["id"], waiting["kind"], waiting["title"], waiting["origin_project"]) == (
@@ -153,9 +157,46 @@ def test_investigation_waits_for_steward(store, lab):
     assert not store.connection.execute("SELECT 1 FROM research_investigations").fetchone()
     assert [tuple(r) for r in store.connection.execute(
         "SELECT resource_id, target_project, requested_by FROM memory_reuse_requests")] == [(lab.order, lab.b, "Reviewer")]
+    again = investigations.resolve(store, "Reviewer", {**req, "choices": {"procedure": lab.order}})
+    assert {k: again[k] for k in ("question", "field", "options")} == {k: result[k] for k in ("question", "field", "options")}
+    assert store.connection.execute("SELECT COUNT(*) FROM memory_reuse_requests").fetchone()[0] == 1
     memory_reuse.decide_reuse(store, lab.order, lab.b, "pi", "allow", "Checked the firmware notes.")
     procedure, = investigations.resolve(store, "Reviewer", req)["resources"]
     assert (procedure["id"], procedure["origin_project"], procedure["reused"]) == (lab.order, lab.a, True)
+
+
+def test_researcher_can_create_new_work_while_waiting(store, lab):
+    _change_firmware(store, lab.data)
+    req = dict(project_id=lab.b, objective="Optical handling", request_id=str(uuid4()), choices={})
+    assert investigations.resolve(store, "Reviewer", req)["field"] == "procedure"
+    procedure, = investigations.resolve(store, "Reviewer", {**req, "choices": {"procedure": "new"}})["resources"]
+    assert procedure["id"] != lab.order and procedure["reused"] is False and "origin_project" not in procedure
+
+
+def test_own_project_match_skips_cross_project_work(store, lab, monkeypatch):
+    own = _release_procedure(store, lab.b, "Optical handling")
+
+    def fail(*args, **kwargs):
+        raise AssertionError("cross-project work was computed")
+    for name in ("warnings_for", "cross_project_candidates", "foreign_resources", "annotate"):
+        monkeypatch.setattr(memory_reuse, name, fail)
+    procedure, = _resolve(store, lab.b, "Optical handling")["resources"]
+    assert procedure["id"] == own
+
+
+def test_resolve_loads_each_lab_once(store, lab, monkeypatch):
+    for title in ("Cuvette rinse", "Cuvette drying", "Cuvette storage"):
+        _release_procedure(store, lab.a, title)
+    loads = []
+    original = store.get_lab
+
+    def counting(lab_id, *args):
+        loads.append(lab_id)
+        return original(lab_id, *args)
+    monkeypatch.setattr(store, "get_lab", counting)
+    question = _resolve(store, lab.b, "Cuvette procedure")
+    assert len(question["options"]) == 4
+    assert loads.count(LAB) <= 1
 
 
 def _resolve(store, project, objective, **choices):
@@ -172,6 +213,9 @@ def test_own_project_match_is_still_picked(store, lab):
 def test_release_without_basis_needs_decision(store, lab):
     archive = investigations.register(store, "Archive study", lab_id=LAB)["id"]
     order = _release_procedure(store, archive, "Lamp check")
+    with store.transaction() as db:
+        # A release from before lab memory existed has no recorded basis.
+        db.execute("DELETE FROM memory_release_basis WHERE resource_id=?", (order,))
     assert memory_reuse.warnings_for(store, order) == [{
         "code": "no_release_basis",
         "detail": "Released before lab memory recorded which instruments and calibration it relied on."}]
@@ -187,8 +231,12 @@ def test_question_names_origin_project_and_warnings(store, lab):
     question = _resolve(store, lab.b, "Cuvette procedure")
     assert question["field"] == "procedure"
     labels = {option["id"]: option["title"] for option in question["options"]}
-    assert labels[rinse] == f"Cuvette rinse · {rinse} · from Vitamin study · 1 warning: instrument_changed"
-    assert labels[dry] == f"Cuvette drying · {dry} · from Vitamin study · 1 warning: instrument_changed"
+    detail = "Instrument uvvis-1 changed since release (firmware, limits or commands)."
+    assert labels[rinse] == f"Cuvette rinse · {rinse} · from Vitamin study · 1 warning: {detail}"
+    assert labels[dry] == f"Cuvette drying · {dry} · from Vitamin study · 1 warning: {detail}"
+    memory.add_maintenance(store, LAB, "uvvis-1", "tech", "Replaced the lamp " + "and realigned the optics " * 10)
+    label = {o["id"]: o["title"] for o in _resolve(store, lab.b, "Cuvette procedure")["options"]}[rinse]
+    assert " · 2 warnings: Instrument uvvis-1 changed" in label and label.endswith("…") and "\n" not in label
     assert not store.connection.execute("SELECT 1 FROM memory_reuse_requests").fetchone()
 
 

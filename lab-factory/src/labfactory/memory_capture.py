@@ -7,7 +7,7 @@ import sqlite3
 
 from . import analysis_requests, experiment_catalog
 from .context import ContextError, canonical_digest, to_dict
-from .memory import add_node, current_calibration, instrument_node, link
+from .memory import LabMemoryError, add_node, current_calibration, instrument_node, link
 from .store import NotFound, Store
 from .workorders import WorkOrder, WorkOrders
 
@@ -64,7 +64,7 @@ def _drift(store: Store, resource_id: str):
     project = project_for_experiment(store.connection, attached[0] if attached else (
         contexts[0].get("experiment", {}).get("id") if len(contexts) == 1 else None))
     pinned = next((c["lab"]["id"] for c in contexts if c.get("lab", {}).get("id")), None)
-    return row["objective"], contexts, project, memory_lab(store, project, pinned or "")
+    return row["objective"], contexts, project, memory_lab(store, project, pinned or "") or None
 
 
 def _resource(store: Store, resource_id: str, *, kind, title, resource_kind, source_kind, lab, project) -> str:
@@ -84,6 +84,8 @@ def _order_node(store: Store, order: WorkOrder) -> tuple[str, str, str | None]:
 
 def _drift_node(store: Store, resource_id: str):
     title, contexts, project, lab = _drift(store, resource_id)
+    if lab is None:
+        return None, lab, project, contexts
     node = _resource(store, resource_id, kind="application", title=title,
                      resource_kind=analysis_requests.kind(resource_id), source_kind="drift_request",
                      lab=lab, project=project)
@@ -92,12 +94,24 @@ def _drift_node(store: Store, resource_id: str):
 
 def resource_node(store: Store, resource_id: str) -> str:
     if resource_id.startswith(analysis_requests.PREFIXES):
-        return _drift_node(store, resource_id)[0]
+        node = _drift_node(store, resource_id)[0]
+        if node is None:
+            raise LabMemoryError(f"{resource_id} names no lab, so lab memory cannot record it")
+        return node
     return _order_node(store, WorkOrders(store).get(resource_id))[0]
+
+
+def _lab_instruments(store: Store, lab_id: str, lab_revision: int | None) -> list[tuple[str, dict]]:
+    try:
+        lab, _ = store.get_lab(lab_id, lab_revision)
+    except (NotFound, ContextError):
+        return []
+    return [(instrument.id, to_dict(instrument)) for instrument in lab.instruments]
 
 
 def _instruments(store: Store, lab_id: str, lab_revision: int | None, experiment_id: str | None,
                  experiment_revision: int | None = None) -> list[tuple[str, dict]]:
+    """The instruments an experiment names, or every lab instrument when it names none (which over-warns)."""
     if experiment_id is None:
         return []
     try:
@@ -105,6 +119,8 @@ def _instruments(store: Store, lab_id: str, lab_revision: int | None, experiment
         lab, _ = store.get_lab(lab_id, lab_revision)
     except (NotFound, ContextError):
         return []
+    if not experiment.instrument_ids:
+        return [(instrument.id, to_dict(instrument)) for instrument in lab.instruments]
     return [(key, to_dict(instrument)) for key in experiment.instrument_ids
             if (instrument := lab.instrument(key)) is not None]
 
@@ -153,11 +169,17 @@ def on_supersede(store: Store, previous_order: str | None, new_order: str) -> No
 
 def on_app_ready(store: Store, request_id: str) -> None:
     node, lab_id, project, contexts = _drift_node(store, request_id)
+    if node is None:
+        return
     instruments, seen = [], set()
     for context in contexts:
         lab = context.get("lab", {})
-        found = ([(i["id"], i) for i in lab.get("instruments", ())] if lab.get("id") == lab_id
-                 else _instruments(store, lab_id, None, project))
+        if lab.get("id") == lab_id:
+            revision = lab.get("revision") if type(lab.get("revision")) is int else None
+            found = ([(i["id"], i) for i in lab.get("instruments", ())]
+                     or _lab_instruments(store, lab_id, revision))
+        else:
+            found = _instruments(store, lab_id, None, project)
         for instrument_id, data in found:
             if instrument_id not in seen:
                 seen.add(instrument_id)
@@ -167,7 +189,7 @@ def on_app_ready(store: Store, request_id: str) -> None:
 
 def _outcome(source_kind: str, receipt: dict) -> tuple[str, str, dict, str]:
     if source_kind == "tabular_run":
-        return receipt["status"], receipt["unit"], {"results": receipt["results"]}, receipt["csv_digest"]
+        return receipt["status"], receipt["unit"], receipt["results"], receipt["csv_digest"]
     key, unit, extra = (("concentration_mg_l", "mg/L", "mean_absorbance_au") if source_kind == "b12_result"
                         else ("moisture_pct", receipt.get("unit", ""), "mean_refractive_index"))
     value = {key: receipt[key], extra: receipt[extra], "reason": receipt["reason"]}
@@ -209,8 +231,10 @@ def _replay(db: sqlite3.Connection, counts: dict, key: str, replay) -> None:
     db.execute("SAVEPOINT backfill_row")
     try:
         replay()
-    except (ContextError, NotFound, KeyError, TypeError, ValueError, sqlite3.Error):
+    except Exception:
+        # Any row that cannot be replayed is skipped, so an old database still opens.
         db.execute("ROLLBACK TO backfill_row")
+        counts["skipped"] += 1
     else:
         counts[key] += 1
     finally:
@@ -219,7 +243,7 @@ def _replay(db: sqlite3.Connection, counts: dict, key: str, replay) -> None:
 
 def backfill(store: Store) -> dict:
     db, orders = store.connection, WorkOrders(store)
-    counts = dict.fromkeys(("releases", "rejections", "supersessions", "apps", "runs"), 0)
+    counts = dict.fromkeys(("releases", "rejections", "supersessions", "apps", "runs", "skipped"), 0)
     for row in db.execute("SELECT id, released_submission FROM work_orders WHERE released_submission IS NOT NULL "
                           "ORDER BY rowid").fetchall():
         _replay(db, counts, "releases", lambda: on_release(store, orders.get(row["id"]), row["released_submission"]))

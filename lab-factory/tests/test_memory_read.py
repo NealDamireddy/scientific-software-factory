@@ -1,5 +1,4 @@
 from copy import deepcopy
-from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -38,9 +37,6 @@ def lab(store, uvvis_lab_dict):
     memory.add_steward(store, LAB, "pi", "pi")
     a = investigations.register(store, "Vitamin study", lab_id=LAB)["id"]
     b = investigations.register(store, "Riboflavin study", lab_id=LAB)["id"]
-    for project in (a, b):
-        root, _ = store.get_experiment(project)
-        store.put_experiment(replace(root, instrument_ids=("uvvis-1",)), allow_unassigned=True)
     order = _release(store, a, "Optical handling")
     protocol = memory.node_id(LAB, "protocol", "work_order", order)
     return SimpleNamespace(a=a, b=b, order=order, protocol=protocol, data=uvvis_lab_dict)
@@ -138,3 +134,53 @@ def test_queue_drops_reuse_after_decision(store, lab):
     assert len(memory_read.queue(store, LAB)["reuse"]) == 1
     memory_reuse.decide_reuse(store, lab.order, lab.b, "pi", "allow", "Firmware change is cosmetic.")
     assert memory_read.queue(store, LAB)["reuse"] == []
+
+
+def test_queue_reuse_entry_names_titles(store, lab):
+    _request_reuse(store, lab)
+    (request,) = memory_read.queue(store, LAB)["reuse"]
+    assert (request["resource_title"], request["target_project_title"], request["origin_project_title"]) == (
+        "Optical handling", "Riboflavin study", "Vitamin study")
+
+
+def test_runs_are_not_steward_items(store, lab):
+    run = _run(store, lab.protocol, "uvvis-1", "estimated", "1")
+    assert run not in [n["id"] for n in memory_read.queue(store, LAB)["observed"]]
+    with pytest.raises(memory.LabMemoryError):
+        memory.promote(store, run, "pi")
+
+
+def test_queue_lists_are_capped_newest_first(store, lab):
+    db = store.connection
+    with store.transaction():
+        for i in range(105):
+            memory.add_node(db, lab_id=LAB, kind="note", body={"text": f"n{i}", "note_type": "general"},
+                            actor="tech", source_kind="manual", source_ref=str(i))
+    observed = memory_read.queue(store, LAB)["observed"]
+    assert len(observed) == 100 and observed[0]["body"]["text"] == "n104"
+
+
+def test_node_detail_caps_edges(store, lab):
+    db = store.connection
+    with store.transaction():
+        for i in range(230):
+            run = memory.add_node(db, lab_id=LAB, kind="run", body={"outcome": "estimated"}, actor="Sam",
+                                  source_kind="b12_result", source_ref=str(i), ref=str(i))
+            memory.link(db, run, lab.protocol, "ran")
+            memory.link(db, lab.protocol, run, "derived_from")
+    detail = memory_read.node_detail(store, lab.protocol, depth=3)
+    assert len(detail["edges"]) == 200 and detail["truncated"] is True
+    assert memory_read.node_detail(store, memory.node_id(LAB, "instrument", "lab", "uvvis-1"))["truncated"] is False
+
+
+def test_imported_runs_are_not_withheld(store, lab):
+    _run(store, lab.protocol, "uvvis-1", "estimated", "1")
+    db = store.connection
+    with store.transaction():
+        imported = memory.add_node(db, lab_id=LAB, kind="run", body={"format": "rainbow", "instrument_match": "given"},
+                                   actor="tech", source_kind="import", source_ref="digest")
+        memory.link(db, imported, memory.instrument_node(db, LAB, "uvvis-1"), "uses_instrument")
+    rollup = {i["id"]: i for i in memory_read.overview(store, LAB)["instruments"]}["uvvis-1"]
+    assert (rollup["runs"], rollup["estimated"], rollup["withheld"]) == (2, 1, 0)
+    found = memory_read.node_detail(store, memory.node_id(LAB, "instrument", "lab", "uvvis-1"))["outcomes"]
+    assert (found["runs"], found["estimated"], found["withheld"]) == (2, 1, 0)

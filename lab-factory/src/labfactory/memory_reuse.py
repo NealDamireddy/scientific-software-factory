@@ -19,12 +19,24 @@ _CITED = re.compile(r"memory:(mem-[0-9a-f]{24})")
 MESSAGE = "A lab steward must decide whether this work from another project can be reused here."
 _NO_BASIS = {"code": "no_release_basis",
              "detail": "Released before lab memory recorded which instruments and calibration it relied on."}
+_NO_INSTRUMENTS = {"code": "no_instruments",
+                   "detail": "This lab lists no instruments, so lab memory cannot tell whether anything changed."}
 
 
 def _resource(db: sqlite3.Connection, resource_id: str):
-    return db.execute("SELECT id, lab_id, project_id FROM memory_nodes WHERE ref=? AND kind IN ('protocol','application') "
+    return db.execute("SELECT id, lab_id, project_id, body FROM memory_nodes WHERE ref=? AND kind IN ('protocol','application') "
                       "AND source_kind IN ('work_order','drift_request') ORDER BY created_at DESC, rowid DESC LIMIT 1",
                       (resource_id,)).fetchone()
+
+
+def resource_summary(db: sqlite3.Connection, resource_id: str) -> dict:
+    """The title and origin project lab memory recorded for a released resource."""
+    row = _resource(db, resource_id)
+    if row is None:
+        order = db.execute("SELECT objective FROM work_orders WHERE id=? UNION ALL "
+                           "SELECT objective FROM drift_requests WHERE id=?", (resource_id, resource_id)).fetchone()
+        return {"title": order[0] if order else resource_id, "project_id": None}
+    return {"title": json.loads(row["body"]).get("title") or resource_id, "project_id": row["project_id"]}
 
 
 def _maintenance(db: sqlite3.Connection, lab_id: str, instrument_id: str, since: str) -> list[dict]:
@@ -35,22 +47,29 @@ def _maintenance(db: sqlite3.Connection, lab_id: str, instrument_id: str, since:
     return [node for row in rows if (node := get_node(db, row[0]))["status"] != "dismissed"]
 
 
-def warnings_for(store: Store, resource_id: str) -> list[dict]:
+def _lab(store: Store, lab_id: str, labs: dict):
+    if lab_id not in labs:
+        try:
+            labs[lab_id] = store.get_lab(lab_id)[0]
+        except NotFound:
+            labs[lab_id] = None
+    return labs[lab_id]
+
+
+def warnings_for(store: Store, resource_id: str, labs: dict | None = None) -> list[dict]:
+    """List what changed since a release. Pass the same ``labs`` dict across calls to load each lab once."""
     db = store.connection
     resource = _resource(db, resource_id)
     if resource is None:
         return [dict(_NO_BASIS)]
     lab_id = resource["lab_id"]
-    try:
-        lab, _ = store.get_lab(lab_id)
-    except NotFound:
-        lab = None
+    lab = _lab(store, lab_id, {} if labs is None else labs)
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     warnings = []
     bases = db.execute("SELECT instrument_id, instrument_digest, calibration_node, recorded_at "
                        "FROM memory_release_basis WHERE resource_id=?", (resource_id,)).fetchall()
     if not bases:
-        warnings.append(dict(_NO_BASIS))
+        warnings.append(dict(_NO_INSTRUMENTS if lab is not None and not lab.instruments else _NO_BASIS))
     for basis in bases:
         key = basis["instrument_id"]
         instrument = lab.instrument(key) if lab is not None else None
@@ -124,44 +143,82 @@ def decide_reuse(store: Store, resource_id: str, target_project: str, actor: str
                 "reuse": reuse_state(db, resource_id, target_project, warnings)}
 
 
-def _lab_projects(store: Store, lab_id: str) -> list[str]:
+def _lab_projects(store: Store, lab_id: str) -> list[tuple[str, str]]:
     # The same registered-project rule as investigations.projects, limited to one lab.
     children = {row[0] for row in store.connection.execute(
         "SELECT context_id FROM research_investigations WHERE context_id IS NOT NULL")}
-    return [row["id"] for row in experiment_catalog.summary_rows(store) if row["lab_id"] == lab_id
+    return [(row["id"], row["title"]) for row in experiment_catalog.summary_rows(store) if row["lab_id"] == lab_id
             and not experiment_catalog.is_generated(row["id"], lab_id) and row["id"] not in children]
 
 
-def cross_project_candidates(store: Store, project: str) -> list[dict]:
+def foreign_resources(store: Store, project: str) -> list[dict]:
+    """Released work from the lab's other projects, without warnings yet. Work a steward denied is left out."""
     from .investigations import resources
+    db = store.connection
     lab_id = store.get_experiment(project)[0].lab_id
     if is_shared_lab(store, lab_id):
         return []
-    result = []
-    for origin in _lab_projects(store, lab_id):
+    # A denial stands only while warnings remain, so only denied work needs its warnings now.
+    denied = {row[0] for row in db.execute(
+        "SELECT resource_id FROM memory_reuse_decisions d WHERE target_project=? AND decision='deny' AND id=("
+        "SELECT MAX(id) FROM memory_reuse_decisions WHERE resource_id=d.resource_id AND target_project=?)",
+        (project, project))}
+    labs, result = {}, []
+    for origin, title in _lab_projects(store, lab_id):
         if origin == project:
             continue
         for item in resources(store, origin):
             if not ((item["kind"] == "procedure" and item["status"] == "released")
                     or (item["kind"] == "app" and item["status"] in ("ready", "released"))):
                 continue
-            warnings = warnings_for(store, item["id"])
-            state = reuse_state(store.connection, item["id"], project, warnings)
-            if state != "denied":
-                result.append({**item, "origin_project": origin, "warnings": warnings, "reuse": state})
+            if item["id"] in denied and warnings_for(store, item["id"], labs):
+                continue
+            result.append({**item, "origin_project": origin, "origin_project_title": title})
     return result
+
+
+def annotate(store: Store, project: str, items: list[dict], labs: dict | None = None) -> list[dict]:
+    """Add warnings and the reuse state to work from other projects; drop work a steward denied."""
+    labs = {} if labs is None else labs
+    result = []
+    for item in items:
+        if "origin_project" in item and "reuse" not in item:
+            warnings = warnings_for(store, item["id"], labs)
+            item = {**item, "warnings": warnings, "reuse": reuse_state(store.connection, item["id"], project, warnings)}
+        if item.get("reuse") != "denied":
+            result.append(item)
+    return result
+
+
+def cross_project_candidates(store: Store, project: str) -> list[dict]:
+    return annotate(store, project, foreign_resources(store, project))
+
+
+def _short(text: str, limit: int = 90) -> str:
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
 def option_label(store: Store, item: dict) -> str:
     label = item["title"] + " · " + item["id"]
     if "origin_project" not in item:
         return label
-    label += " · from " + store.get_experiment(item["origin_project"])[0].title
+    label += " · from " + item["origin_project_title"]
     if warnings := item["warnings"]:
         count = len(warnings)
-        codes = ", ".join(dict.fromkeys(w["code"] for w in warnings))
-        label += f" · {count} warning{'s' if count != 1 else ''}: {codes}"
+        details = "; ".join(_short(" ".join(w["detail"].split())) for w in warnings)
+        label += f" · {count} warning{'s' if count != 1 else ''}: {details}"
     return label
+
+
+def waiting_question(item: dict, reference_only: bool = False) -> tuple[str, list[tuple[str, str]]]:
+    """The prompt and options that tell a researcher the steward must decide on reusing ``item``."""
+    details = "; ".join(" ".join(w["detail"].split()) for w in item["warnings"])
+    noun = "procedure" if item["kind"] == "procedure" else "analysis app"
+    alternative = "continue without it" if reference_only else "create a new one"
+    prompt = (f"A lab steward must decide whether {item['title']} from {item['origin_project_title']} "
+              f"can be reused here ({details}). Ask your PI, then submit again, or {alternative}.")
+    return prompt, [(item["id"], f"Use {item['title']} once the PI allows it"),
+                    ("new", f"Continue without a {noun}" if reference_only else f"Create a new {noun} instead")]
 
 
 def request_decision(db: sqlite3.Connection, resource_id: str, target_project: str, actor: str) -> None:
@@ -196,6 +253,7 @@ def seed_demo(store: Store) -> dict:
         store.put_lab(lab)
     instruments = tuple(i.id for i in lab.instruments)
     first, second = (investigations.register(store, title, lab_id=DEMO_LAB)["id"] for title in DEMO_PROJECTS)
+    # The demo procedure's checks need the root experiment to name the instrument it uses.
     for project in (first, second):
         root, _ = store.get_experiment(project)
         if root.instrument_ids != instruments:

@@ -1,5 +1,4 @@
 from copy import deepcopy
-from dataclasses import replace
 import json
 from uuid import uuid4
 
@@ -102,8 +101,6 @@ def _release_tabular(store, request):
 def test_tabular_order_memory_lab_comes_from_project(store, uvvis_lab_dict, selection):
     store.put_lab(lab_from_dict(uvvis_lab_dict))
     project = investigations.register(store, "Vitamin study", lab_id=LAB)["id"]
-    root, _ = store.get_experiment(project)
-    store.put_experiment(replace(root, instrument_ids=("uvvis-1",)), allow_unassigned=True)
     extra = {"project_id": project} if selection == "project_id" else {"research_context": {"experiment_id": project}}
     key = _release_tabular(store, {**_tabular_request(), **extra})
     got = memory.get_node(store.connection, memory.node_id(LAB, "application", "work_order", key))
@@ -215,7 +212,7 @@ def test_tabular_withheld_run_records_withheld(store):
     assert row["source_ref"] == str(receipt["id"])
     body = json.loads(row["body"])
     assert body["outcome"] == "withheld" and body["data_digest"] == receipt["csv_digest"]
-    assert body["results"] == {"results": []} and body["unit"] == "mg/L original"
+    assert body["results"] == [] and body["unit"] == "mg/L original"
 
 
 def test_honey_run_records_run_node(store):
@@ -296,3 +293,95 @@ def test_backfill_is_idempotent_on_reopen(orders, store):
     from labfactory.store import Store
     with Store(path) as second:
         assert _counts(second.connection) == before
+
+
+def _two_instrument_lab(uvvis_lab_dict):
+    data = deepcopy(uvvis_lab_dict)
+    data["instruments"].append({**deepcopy(data["instruments"][0]), "id": "uvvis-2", "name": "Backup spectrophotometer"})
+    return data
+
+
+def test_project_without_instrument_ids_records_all_lab_instruments(store, uvvis_lab_dict):
+    from labfactory import memory_reuse
+    data = _two_instrument_lab(uvvis_lab_dict)
+    store.put_lab(lab_from_dict(data))
+    project = investigations.register(store, "Vitamin study", lab_id=LAB)["id"]
+    assert store.get_experiment(project)[0].instrument_ids == ()
+    orders = WorkOrders(store)
+    order = orders.create(project, "procedure", "Optical handling")
+    orders.claim(order.id, "Author")
+    assert orders.submit(order.id, "Author", {"steps": [{"text": "Record the reading.",
+                                                          "citations": ["sop-cuvette"]}]}).passed
+    orders.approve(order.id, "pi", 1)
+    assert [row[0] for row in _basis(store, order.id)] == ["uvvis-1", "uvvis-2"]
+    assert memory_reuse.warnings_for(store, order.id) == []
+    data["instruments"][0]["firmware"] = "9.9.9"
+    store.put_lab(lab_from_dict(data))
+    warnings = memory_reuse.warnings_for(store, order.id)
+    assert [(w["code"], w["instrument_id"]) for w in warnings] == [("instrument_changed", "uvvis-1")]
+
+
+def test_correction_on_project_without_instrument_ids_links_lab_instruments(store, uvvis_lab_dict):
+    store.put_lab(lab_from_dict(_two_instrument_lab(uvvis_lab_dict)))
+    project = investigations.register(store, "Vitamin study", lab_id=LAB)["id"]
+    orders = WorkOrders(store)
+    order = orders.create(project, "procedure", "Optical handling")
+    orders.claim(order.id, "Author")
+    orders.submit(order.id, "Author", {"steps": [{"text": "Record the reading.", "citations": ["sop-cuvette"]}]})
+    orders.reject(order.id, "pi", 1, "Blank first.")
+    note = memory.node_id(LAB, "note", "rejection", f"{order.id}#1")
+    assert {dst for dst, kind in _edges(store, note)} >= {memory.node_id(LAB, "instrument", "lab", i)
+                                                         for i in ("uvvis-1", "uvvis-2")}
+
+
+def test_app_on_project_without_instrument_ids_records_all_lab_instruments(store, uvvis_lab_dict):
+    store.put_lab(lab_from_dict(_two_instrument_lab(uvvis_lab_dict)))
+    project = investigations.register(store, "Vitamin study", lab_id=LAB)["id"]
+    key = analysis_requests.create(store, "reviewer", {
+        "request_id": str(uuid4()), "project": {"experiment_id": project},
+        "objective": "Build an offline analysis app."}, analysis_requests.APP_PREFIX)["id"]
+    analysis_requests.claim(store, key, "author")
+    html = "<!doctype html><html><body><h1>Custom output</h1></body></html>"
+    ready = {"turn": 1, "app": {"question": "", "summary": "Confirmed method.", "html": html}}
+    assert analysis_requests.submit(store, key, "author", ready)["status"] == "ready"
+    assert [row[0] for row in _basis(store, key)] == ["uvvis-1", "uvvis-2"]
+
+
+def test_lab_without_instruments_warns_no_instruments(store, uvvis_lab_dict):
+    from labfactory import memory_reuse
+    data = {**deepcopy(uvvis_lab_dict), "id": "bare-lab", "instruments": []}
+    store.put_lab(lab_from_dict(data))
+    project = investigations.register(store, "Bare study", lab_id="bare-lab")["id"]
+    orders = WorkOrders(store)
+    order = orders.create(project, "procedure", "Optical handling")
+    orders.claim(order.id, "Author")
+    assert orders.submit(order.id, "Author", {"steps": [{"text": "Record the reading.",
+                                                          "citations": ["sop-cuvette"]}]}).passed
+    orders.approve(order.id, "pi", 1)
+    assert memory_reuse.warnings_for(store, order.id) == [{
+        "code": "no_instruments",
+        "detail": "This lab lists no instruments, so lab memory cannot tell whether anything changed."}]
+
+
+def test_app_without_lab_is_not_captured(store):
+    from labfactory import memory_capture
+    from labfactory.memory import LabMemoryError
+    with store.transaction() as db:
+        db.execute("INSERT INTO drift_requests (id, actor, request_digest, objective, contexts, status) "
+                   "VALUES ('APP-nolab', 'r', 'd', 'Plot', '[{}]', 'ready')")
+        memory_capture.on_app_ready(store, "APP-nolab")
+    assert not store.connection.execute("SELECT 1 FROM memory_nodes").fetchone()
+    with pytest.raises(LabMemoryError):
+        memory_capture.resource_node(store, "APP-nolab")
+
+
+def test_backfill_skips_rows_that_fail(orders, store, monkeypatch):
+    from labfactory import memory_capture
+    _history(store)
+
+    def broken(*args):
+        raise AttributeError("legacy row")
+    monkeypatch.setattr(memory_capture, "on_release", broken)
+    with _legacy_reopen(store) as reopened:
+        counts = memory_capture.backfill(reopened)
+        assert counts["releases"] == 0 and counts["skipped"] >= 1 and counts["runs"] == 1

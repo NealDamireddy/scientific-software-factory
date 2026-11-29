@@ -25,7 +25,7 @@ NODE_KINDS = ("instrument", "protocol", "application", "run", "calibration", "no
 EDGE_KINDS = ("uses_instrument", "ran", "calibrated_with", "calibrates", "about", "supersedes",
               "derived_from", "performed_by", "in_project")
 NOTE_TYPES = ("correction", "deviation", "failure", "general")
-PROMOTABLE = ("note", "convention", "calibration", "maintenance", "run")
+PROMOTABLE = ("note", "convention", "calibration", "maintenance")
 UNVERIFIED_LABEL = "Not verified by a lab steward"
 _REFERENCE_LAB = re.compile(r"reference-lab-[0-9a-f]{64}")
 
