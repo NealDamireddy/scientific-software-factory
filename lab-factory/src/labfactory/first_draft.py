@@ -1,13 +1,13 @@
 """Transactional first drafts and source replies, independent of any frontend."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 import re
 
 from . import method_drafter, procedure_drafts, source_drafter
 from .artifacts import parse_artifact
 from .checks import check_artifact
-from .context import ContextError, canonical_digest, canonical_json, experiment_from_dict, lab_from_dict
+from .context import ContextError, Lab, canonical_digest, canonical_json, experiment_from_dict, lab_from_dict
 from .store import NotFound
 from .workorders import WorkOrderError, WorkOrders
 
@@ -174,6 +174,9 @@ def start(store, actor, data):
                     current, _ = get(record.id)
                 except NotFound:
                     continue
+                if isinstance(record, Lab):
+                    current, record = (replace(r, documents=tuple(
+                        d for d in r.documents if not d.id.startswith("memory:"))) for r in (current, record))
                 if current != record:
                     raise WorkOrderError(f"Context {record.id} already exists with different content. "
                                          "Save the intended revision explicitly and start by experiment_id.")

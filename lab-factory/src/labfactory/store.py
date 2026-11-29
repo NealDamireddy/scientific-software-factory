@@ -394,9 +394,19 @@ class Store:
             raise NotFound(f"unknown {kind} {record_id}{revision}")
         return json.loads(result["body"]), Revision(result["number"], result["digest"])
 
-    def put_lab(self, lab: Lab) -> Revision:
-        validated = lab_from_dict(_record_data(lab))
+    def put_lab(self, lab: Lab, *, preserve_memory: bool = True) -> Revision:
+        data = _record_data(lab)
         with self.transaction():
+            if preserve_memory:
+                latest = self.connection.execute(
+                    "SELECT body FROM records WHERE kind = 'lab' AND id = ? ORDER BY number DESC LIMIT 1",
+                    (data["id"],)).fetchone()
+                if latest is not None:
+                    have = {d["id"] for d in data["documents"]}
+                    data = {**data, "documents": [*data["documents"], *(
+                        d for d in json.loads(latest["body"])["documents"]
+                        if d["id"].startswith("memory:") and d["id"] not in have)]}
+            validated = lab_from_dict(data)
             return self._append_revision("lab", validated.id, to_dict(validated))
 
     def get_lab(self, lab_id: str, number: int | None = None) -> tuple[Lab, Revision]:

@@ -74,3 +74,114 @@ def test_existing_database_gains_memory_tables(tmp_path):
     store.close()
     with Store(path) as reopened:
         assert reopened.connection.execute("SELECT COUNT(*) FROM memory_nodes").fetchone()[0] == 0
+
+
+def _stewarded(store, uvvis_lab_dict):
+    lab = _lab(store, uvvis_lab_dict)
+    memory.add_steward(store, lab, "Ada", actor="Ada")
+    return lab
+
+
+CAL = {"performed_at": "2026-11-01", "performed_by": "Ada", "curve": {"slope": 1.0, "intercept": 0.0}}
+
+
+def test_add_calibration_validates_fields(store, uvvis_lab_dict):
+    lab = _lab(store, uvvis_lab_dict)
+    with pytest.raises(context.ContextError):
+        memory.add_calibration(store, lab, "uvvis-1", "Ada", {k: v for k, v in CAL.items() if k != "performed_at"})
+    with pytest.raises(context.ContextError):
+        memory.add_calibration(store, lab, "nope", "Ada", CAL)
+    with pytest.raises(context.ContextError):
+        memory.add_calibration(store, lab, "uvvis-1", "Ada", {**CAL, "extra": 1})
+    node = memory.add_calibration(store, lab, "uvvis-1", "Ada", CAL)
+    assert node["kind"] == "calibration" and node["source"]["kind"] == "manual"
+
+
+def test_note_about_other_lab_node_rejected(store, uvvis_lab_dict):
+    lab = _lab(store, uvvis_lab_dict)
+    foreign = _node(store, lab_id="lab-other")
+    with pytest.raises(context.ContextError):
+        memory.add_note(store, lab, "Ada", "hello", about=(foreign,))
+    mine = memory.add_note(store, lab, "Ada", "first")
+    note = memory.add_note(store, lab, "Ada", "second", about=(mine["id"],))
+    assert store.connection.execute("SELECT kind FROM memory_edges WHERE src=?", (note["id"],)).fetchone()[0] == "about"
+
+
+def test_promote_note_adds_citable_lab_document(store, uvvis_lab_dict):
+    lab = _stewarded(store, uvvis_lab_dict)
+    before = store.get_lab(lab)[1].number
+    note = memory.add_note(store, lab, "Eve", "Cuvettes drift after noon")
+    done = memory.promote(store, note["id"], "Ada")
+    current, revision = store.get_lab(lab)
+    assert done["verified"] and revision.number == before + 1
+    assert current.document("memory:" + note["id"]).kind == "note"
+
+
+def test_non_steward_cannot_promote(store, uvvis_lab_dict):
+    lab = _stewarded(store, uvvis_lab_dict)
+    note = memory.add_note(store, lab, "Eve", "x")
+    with pytest.raises(memory.NotSteward):
+        memory.promote(store, note["id"], "Eve")
+
+
+def test_dismiss_only_observed_and_retire_only_verified(store, uvvis_lab_dict):
+    lab = _stewarded(store, uvvis_lab_dict)
+    a, b = (memory.add_note(store, lab, "Ada", t)["id"] for t in ("a", "b"))
+    with pytest.raises(memory.LabMemoryError):
+        memory.retire(store, a, "Ada", "no")
+    with pytest.raises(memory.LabMemoryError):
+        memory.dismiss(store, a, "Ada", "")
+    assert memory.dismiss(store, a, "Ada", "wrong")["status"] == "dismissed"
+    with pytest.raises(memory.LabMemoryError):
+        memory.promote(store, a, "Ada")
+    memory.promote(store, b, "Ada")
+    with pytest.raises(memory.LabMemoryError):
+        memory.dismiss(store, b, "Ada", "late")
+    assert memory.retire(store, b, "Ada", "stale")["status"] == "retired"
+
+
+def test_retire_note_removes_document_but_old_revision_keeps_it(store, uvvis_lab_dict):
+    lab = _stewarded(store, uvvis_lab_dict)
+    note = memory.add_note(store, lab, "Ada", "keep me")["id"]
+    memory.promote(store, note, "Ada")
+    promoted = store.get_lab(lab)[1].number
+    memory.retire(store, note, "Ada", "obsolete")
+    assert store.get_lab(lab)[0].document("memory:" + note) is None
+    assert store.get_lab(lab, promoted)[0].document("memory:" + note) is not None
+
+
+def test_current_calibration_follows_latest_verified(store, uvvis_lab_dict):
+    lab = _stewarded(store, uvvis_lab_dict)
+    db = store.connection
+    assert memory.current_calibration(db, lab, "uvvis-1") is None
+    one = memory.add_calibration(store, lab, "uvvis-1", "Ada", CAL)["id"]
+    two = memory.add_calibration(store, lab, "uvvis-1", "Ada", {**CAL, "performed_at": "2026-11-10"})["id"]
+    assert memory.current_calibration(db, lab, "uvvis-1") is None
+    memory.promote(store, one, "Ada")
+    memory.promote(store, two, "Ada")
+    assert memory.current_calibration(db, lab, "uvvis-1") == two
+    memory.retire(store, two, "Ada", "bad standard")
+    assert memory.current_calibration(db, lab, "uvvis-1") == one
+
+
+def test_put_lab_preserves_memory_notes(store, uvvis_lab_dict):
+    lab = _stewarded(store, uvvis_lab_dict)
+    original = store.get_lab(lab)[0]
+    note = memory.add_note(store, lab, "Ada", "durable")["id"]
+    memory.promote(store, note, "Ada")
+    store.put_lab(original)
+    assert store.get_lab(lab)[0].document("memory:" + note) is not None
+
+
+def test_first_draft_inline_lab_ignores_memory_notes(store, uvvis_lab_dict):
+    from labfactory import first_draft
+    intake = {"request_id": "probe-1", "lab": uvvis_lab_dict, "experiment": {
+        "id": "reference-scan", "lab_id": uvvis_lab_dict["id"], "title": "Reference scan",
+        "goal": "Inspect the reference card and read its absorbance.",
+        "instrument_ids": ["uvvis-1"], "documents": [{"id": "scan-sop", "title": "Reference card scan",
+        "source": "Training manual §2", "kind": "sop",
+        "text": "1. Inspect the reference card.\n2. Read absorbance at 550 nm.\n3. Log the displayed reading."}]}}
+    lab = _stewarded(store, uvvis_lab_dict)
+    note = memory.add_note(store, lab, "Ada", "durable")["id"]
+    memory.promote(store, note, "Ada")
+    assert first_draft.start(store, "Ada", intake)["state"] == "in_review"
