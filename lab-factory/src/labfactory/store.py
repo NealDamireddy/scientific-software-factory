@@ -63,6 +63,8 @@ _SCHEMA = {
         worker TEXT NOT NULL, submission TEXT NOT NULL, answer TEXT, answered_by TEXT,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(request_id, turn)
     )""",
+    "analysis_claims": """
+    CREATE TABLE IF NOT EXISTS analysis_claims (request_id TEXT PRIMARY KEY, expires INTEGER NOT NULL)""",
     "records": """
     CREATE TABLE IF NOT EXISTS records (
         kind TEXT NOT NULL,
