@@ -108,25 +108,25 @@ def queue(store: Store, lab_id: str) -> dict:
         observed, verified = (_nodes(db, f"SELECT n.id FROM memory_nodes n WHERE n.lab_id=? AND n.kind IN ({marks}) "
                                          f"AND {_STATUS}=? {_NEWEST} LIMIT ?", (lab_id, *PROMOTABLE, state, QUEUE_LIMIT))
                               for state in ("observed", "verified"))
-        reuse, labs, titles = [], {}, {}
+        reuse, labs, roots = [], {}, {}
 
-        def title(project):
-            if project not in titles:
+        def root(project):
+            if project not in roots:
                 try:
-                    titles[project] = store.get_experiment(project)[0]
+                    roots[project] = store.get_experiment(project)[0]
                 except NotFound:
-                    titles[project] = None
-            return titles[project]
+                    roots[project] = None
+            return roots[project]
         for row in db.execute("SELECT resource_id, target_project, requested_by FROM memory_reuse_requests "
                               "ORDER BY at DESC, rowid DESC").fetchall():
-            target = title(row["target_project"])
+            target = root(row["target_project"])
             if target is None or target.lab_id != lab_id:
                 continue
             warnings = memory_reuse.warnings_for(store, row["resource_id"], labs)
             if memory_reuse.reuse_state(db, row["resource_id"], row["target_project"], warnings) != "needs_decision":
                 continue
             resource = memory_reuse.resource_summary(db, row["resource_id"])
-            origin = title(resource["project_id"]) if resource["project_id"] else None
+            origin = root(resource["project_id"]) if resource["project_id"] else None
             reuse.append({"resource_id": row["resource_id"], "resource_title": resource["title"],
                           "origin_project": resource["project_id"], "origin_project_title": origin and origin.title,
                           "target_project": row["target_project"], "target_project_title": target.title,

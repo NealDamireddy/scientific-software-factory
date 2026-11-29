@@ -118,10 +118,12 @@ def person_name(value, field: str = "actor") -> str:
 
 def require_finite(value, field: str = "Numbers") -> None:
     """Reject NaN and infinities anywhere in a decoded JSON value."""
-    if isinstance(value, float) and not math.isfinite(value):
-        raise ContextError(f"{field} must be finite.")
-    for item in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
-        require_finite(item, field)
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, float) and not math.isfinite(item):
+            raise ContextError(f"{field} must be finite.")
+        pending.extend(item.values() if isinstance(item, dict) else item if isinstance(item, list) else ())
 
 
 def add_steward(store: Store, lab_id: str, person: str, actor: str) -> dict:
@@ -184,8 +186,8 @@ def _check_calibration(data) -> dict:
               "performed_by": _text(data.get("performed_by"), "performed_by")}
     if not isinstance(data.get("curve"), dict) or not data["curve"]:
         raise ContextError("curve must be a nonempty object")
-    require_finite(data["curve"], "curve numbers")
     _check_curve(data["curve"])
+    require_finite(data["curve"], "curve numbers")
     result["curve"] = data["curve"]
     if "valid_range" in data:
         rng = data["valid_range"]
