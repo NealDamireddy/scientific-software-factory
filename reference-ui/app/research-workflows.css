@@ -311,3 +311,5 @@
   .project-experiment-head .project-editor-actions { flex-basis: 100%; }
   .project-attach-form > label { width: 100%; }
 }
+
+.research-workflows .draft-status { color: var(--muted); }

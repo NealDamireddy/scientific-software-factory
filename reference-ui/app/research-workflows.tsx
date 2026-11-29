@@ -14,6 +14,7 @@ import {
   type Procedure,
   type RequestSummary,
 } from "./research-api";
+import { draftStatus } from "./draft-status";
 import "./research-workflows.css";
 
 type Workflow = "analysis-apps" | "stage-plots" | "procedures";
@@ -314,9 +315,25 @@ export function AppDetail({ id, embedded = false }: { id: string; embedded?: boo
   );
 }
 
+const draftPending = (draft: Procedure) => draftStatus(draft.state, draft.author ?? null, true).polling;
+const workersPending = () => true;
+
 export function DraftDetail({ id, open, embedded = false }: { id: string; open: (id: string) => void; embedded?: boolean }) {
   const path = endpoints.procedures + "/" + encodeURIComponent(id);
-  const { data, error, refresh } = useRead<Procedure>(path);
+  const { data, error, refresh } = useRead<Procedure>(path, draftPending);
+  const drafting = data?.state === "drafting";
+  const workers = useRead<{ connected: boolean }>(drafting ? "workers" : undefined, workersPending);
+  const status = data ? draftStatus(data.state, data.author ?? null, !!workers.data?.connected) : undefined;
+  const [retryError, setRetryError] = useState("");
+  async function retry() {
+    setRetryError("");
+    try {
+      await researchRequest(path + "/retry", {});
+      refresh();
+    } catch (failure) {
+      setRetryError(message(failure));
+    }
+  }
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [method, setMethod] = useState("");
@@ -330,6 +347,9 @@ export function DraftDetail({ id, open, embedded = false }: { id: string; open: 
           {embedded ? <details><summary>Procedure record</summary>
             <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}</p>
           </details> : <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}</p>}
+          {status?.text && <p role="status" className="draft-status">{status.text}</p>}
+          {status?.canRetry && <button className="ws-button" onClick={retry}>Try drafting again</button>}
+          <Notice error={retryError} />
           {embedded && data.state === "needs_input" && <p>This procedure needs input before the worker can finish the draft.</p>}
           {data.previous_order && (
             <button

@@ -2,14 +2,16 @@
 
 The research workspace is the frontend for Lab Factory. Start it from the repository root with `npm ci` and `npm start`. Open the address printed by the launcher. It serves the researcher UI, reviewer API and experiment archives from one origin and saves project records in SQLite.
 
-Use `npm start -- --database "/path/to/portal.sqlite3"` to open an existing local Lab Factory database, including one in another checkout. Use `--temporary` for an isolated session. Add `--drift-worker` to process queued stage plots with the signed-in local Codex worker.
+Use `npm start -- --database "/path/to/portal.sqlite3"` to open an existing local Lab Factory database, including one in another checkout. Use `--temporary` for an isolated session. Add `--worker` (the old `--drift-worker` still works as an alias) to run a local worker for queued work; `npm start` passes it.
 
 ## Work in a research project
 
 1. Open a project to see its hypothesis and the experiments testing it. You can edit the hypothesis or add one when creating a project.
 2. Choose **New experiment** and enter a question in **What are you investigating?**. You can also describe a task. Lab Factory checks the project's data, procedures and apps, reuses a relevant item or queues the requested work, and asks for clarification when needed.
 3. Open the experiment to see its question, finding, attached work and original requests. Use **Add work** to continue the same experiment. Record a finding in your own words, review a procedure, open an analysis app, or upload readings there. The project's resource library lets another experiment reuse the same material.
-4. Earlier investigations appear as individual experiments and keep their original links. You can give each one a short title. Offline app generation requires a running analysis worker. Source-authored procedure drafts use the backend's signed-in Codex CLI.
+4. Earlier investigations appear as individual experiments and keep their original links. You can give each one a short title. Offline app generation requires a running analysis worker.
+
+Starting an investigation queues a procedure draft and returns at once. The page updates by itself while the draft is prepared, and the draft view shows whether a drafting worker is connected. A draft that fails three times shows the error and **Try drafting again**. `npm start` runs a local worker when a Codex CLI is installed. A hosted site needs a worker started with `labfactory worker` (see [lab-factory/docs/hosted.md](../lab-factory/docs/hosted.md)).
 
 Tabular intake can use a saved experiment and selected lab or project documents. Choose the permitted Python or MATLAB profile for a worker submission. Lab Factory records the verifier and checks the submitted calculation against the blind control. The temperature example exercises interpolation against a calibration table. Historical stage plots and unassigned tabular uploads can be added to a project from their detail view. Open **Registered lab context → Request a worker draft** in a project to prepare a source-grounded procedure request in the composer. A worker can ask for a missing passage before review.
 
