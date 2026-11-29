@@ -203,3 +203,37 @@ def on_run(store: Store, source_kind: str, run_ref: str, receipt: dict) -> str:
     if source_kind == "b12_result":
         link(db, run, _b12_calibration(db, lab_id, project), "calibrated_with")
     return run
+
+
+def _replay(db: sqlite3.Connection, counts: dict, key: str, replay) -> None:
+    db.execute("SAVEPOINT backfill_row")
+    try:
+        replay()
+    except (ContextError, NotFound, KeyError, TypeError, ValueError, sqlite3.Error):
+        db.execute("ROLLBACK TO backfill_row")
+    else:
+        counts[key] += 1
+    finally:
+        db.execute("RELEASE backfill_row")
+
+
+def backfill(store: Store) -> dict:
+    db, orders = store.connection, WorkOrders(store)
+    counts = dict.fromkeys(("releases", "rejections", "supersessions", "apps", "runs"), 0)
+    for row in db.execute("SELECT id, released_submission FROM work_orders WHERE released_submission IS NOT NULL "
+                          "ORDER BY rowid").fetchall():
+        _replay(db, counts, "releases", lambda: on_release(store, orders.get(row["id"]), row["released_submission"]))
+    for row in db.execute("SELECT work_order_id, submission, actor, note FROM events WHERE event='rejected' "
+                          "AND submission IS NOT NULL ORDER BY rowid").fetchall():
+        _replay(db, counts, "rejections", lambda: on_rejection(
+            store, orders.get(row["work_order_id"]), row["submission"], row["actor"], row["note"]))
+    for row in db.execute("SELECT work_order_id, previous_order FROM procedure_drafts "
+                          "WHERE previous_order IS NOT NULL").fetchall():
+        _replay(db, counts, "supersessions", lambda: on_supersede(store, row["previous_order"], row["work_order_id"]))
+    for row in db.execute("SELECT id FROM drift_requests WHERE status='ready'").fetchall():
+        _replay(db, counts, "apps", lambda: on_app_ready(store, row["id"]))
+    for kind, table, ref in (("b12_result", "b12_results", "reading_id"), ("tabular_run", "tabular_runs", "id"),
+                             ("honey_run", "honey_runs", "id")):
+        for row in db.execute(f"SELECT {ref} AS ref, receipt FROM {table} ORDER BY {ref}").fetchall():
+            _replay(db, counts, "runs", lambda: on_run(store, kind, str(row["ref"]), json.loads(row["receipt"])))
+    return counts

@@ -322,6 +322,9 @@ class Store:
                 if "research_experiment_requests" not in existing:
                     from .research_experiments import migrate_requests
                     migrate_requests(connection)
+                if "memory_nodes" not in existing:
+                    from .memory_capture import backfill
+                    backfill(self)
                 if legacy_orders and connection.execute("PRAGMA foreign_key_check").fetchone():
                     raise RuntimeError("Lab database upgrade found an invalid foreign key")
         finally:

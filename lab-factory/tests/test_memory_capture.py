@@ -237,3 +237,62 @@ def test_honey_run_records_run_node(store):
     assert json.loads([r for r in _runs(store, "honey_run") if r["source_ref"] == str(withheld["id"])][0]["body"]
                       )["outcome"] == "withheld"
     assert (memory.node_id(row["lab_id"], "application", "work_order", order), "ran") in _edges(store, row["id"])
+
+
+def _history(store):
+    from labfactory import b12_service
+    from test_b12_service import submitted
+
+    id = _in_review(WorkOrders(store))
+    WorkOrders(store).reject(id, "pi", 1, "Use a quartz cuvette below 340 nm.")
+    order = b12_service.create_order(store, "Sam")["id"]
+    readings = b12_service.save_readings(store, order, "Sam", [0.1020, 0.1024, 0.1028])
+    candidate = submitted(store, order)
+    WorkOrders(store).approve(order, "Casey", candidate.number)
+    b12_service.run_readings(store, order, readings["id"], "Sam", candidate.number)
+    return id, order, readings["id"]
+
+
+def _legacy_reopen(store):
+    from labfactory.store import Store
+
+    path = store.connection.execute("PRAGMA database_list").fetchone()["file"]
+    db = store.connection
+    db.execute("PRAGMA foreign_keys = OFF")
+    for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'memory_%'").fetchall():
+        db.execute(f"DROP TABLE {name}")
+    db.commit()
+    return Store(path)
+
+
+def _counts(db):
+    return {t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+            for t in ("memory_nodes", "memory_edges", "memory_release_basis")}
+
+
+def test_backfill_builds_memory_from_history(orders, store):
+    rejected, released, reading = _history(store)
+    with _legacy_reopen(store) as reopened:
+        db = reopened.connection
+        assert db.execute("SELECT COUNT(*) FROM memory_nodes WHERE source_ref=? AND kind IN ('protocol','application')",
+                          (released,)).fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM memory_release_basis WHERE resource_id=?", (released,)).fetchone()[0] >= 1
+        note = memory.get_node(db, memory.node_id(LAB, "note", "rejection", f"{rejected}#1"))
+        assert note["body"]["text"] == "Use a quartz cuvette below 340 nm."
+        (run,) = db.execute("SELECT id, ref FROM memory_nodes WHERE kind='run' AND source_kind='b12_result'").fetchall()
+        assert run["ref"] == str(reading)
+
+
+def test_backfill_is_idempotent_on_reopen(orders, store):
+    from labfactory.memory_capture import backfill
+
+    _history(store)
+    with _legacy_reopen(store) as first:
+        before = _counts(first.connection)
+        assert before["memory_nodes"] > 0
+        assert backfill(first)["runs"] == 1
+        assert _counts(first.connection) == before
+        path = first.connection.execute("PRAGMA database_list").fetchone()["file"]
+    from labfactory.store import Store
+    with Store(path) as second:
+        assert _counts(second.connection) == before
