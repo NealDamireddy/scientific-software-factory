@@ -97,7 +97,7 @@ def test_interrupted_model_call_retries_same_job_and_never_persists_invalid_draf
     first = api.post(PATH, json=request)
     assert first.status_code == 202
     order_id = first.json()["order"]["id"]
-    with pytest.raises(Exception):
+    with pytest.raises(source_drafter.DraftUnavailable):
         finish_drafts(run_store, raise_errors=True)
     pending = api.get(f"{PATH}/{order_id}").json()
     assert pending["state"] == "drafting" and pending["submission"] is None

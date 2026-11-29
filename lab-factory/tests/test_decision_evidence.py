@@ -83,7 +83,8 @@ def test_decision_retrieval_and_gates(tmp_path, monkeypatch, finish_drafts, outc
         assert finish_drafts(run_store) == [queued.json()["order"]["id"]]
         result = api.get(f"{PATH}/{queued.json()['order']['id']}").json()
         if bad:
-            assert result["state"] == "needs_input" and result["input_kind"] == "missing_method_detail"
+            assert result["state"] == "needs_input" and not draft_calls
+            assert result["input_kind"] == "missing_method_detail"
             assert "wavelength (nm)" in result["question"] and "method passage" in result["question"]
             assert set(result["submission"]["artifact"]) == {"needs_input"}
             assert "invented text" not in json.dumps(result)

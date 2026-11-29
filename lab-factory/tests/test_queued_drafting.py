@@ -190,3 +190,21 @@ def test_no_route_reaches_the_model(api, monkeypatch, finish_drafts):
     assert investigated.status_code == 200
     assert api.get(PATH).status_code == 200
     assert api.get(f"{PATH}/{order_id}").status_code == 200
+
+
+def test_repeated_investigation_creates_no_second_job(api, monkeypatch):
+    forbid_model(monkeypatch)
+    project = api.post("/api/research-projects", json={"title": "Notes archive"}).raise_for_status().json()
+    with Store(os.environ["LABFACTORY_LOCAL_DB"]) as store:
+        experiment, _ = store.get_experiment(project["id"])
+        notes = Document("notes-1", "note", "Own notes", "me", "Some prose that is not a method.")
+        store.put_experiment(replace(experiment, documents=(notes,)), allow_unassigned=True)
+    body = {"project_id": project["id"], "objective": "Check wavelength accuracy",
+            "choices": {"kind": "procedure"}, "request_id": "00000000-0000-4000-8000-000000000012"}
+    first, second = api.post("/api/investigations", json=body), api.post("/api/investigations", json=body)
+    assert first.status_code == second.status_code == 200 and first.json() == second.json()
+    procedure, = [r for r in first.json()["resources"] if r["kind"] == "procedure"]
+    assert procedure["status"] == "drafting"
+    with Store(os.environ["LABFACTORY_LOCAL_DB"]) as store:
+        assert [r[0] for r in store.connection.execute("SELECT work_order_id FROM procedure_author_jobs")] == [procedure["id"]]
+        assert store.connection.execute("SELECT COUNT(*) FROM work_orders WHERE kind='procedure'").fetchone()[0] == 1
