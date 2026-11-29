@@ -75,14 +75,19 @@ def test_pinned_document_can_be_cited_and_quoted(store, setup):
     assert any(p["document"] == doc for p in context["passages"])
 
 
-def test_colliding_document_id_is_skipped(store, setup):
+@pytest.mark.parametrize("identical", [False, True])
+def test_colliding_document_id_is_skipped(store, setup, identical):
     entry = library.add(store, "Ana", TEXT, source_id=CARY)
     own = Document("library:" + CARY, "note", "Mine", "operator", "Mine.")
+    if identical:
+        own = Document(entry["document_id"], entry["kind"], entry["title"], entry["origin"], TEXT)
     store.put_experiment(replace(setup, documents=(own,)))
     order = order_for(store, store.get_experiment(setup.id)[0], entry)
     lab, exp = WorkOrders(store).pinned_context(order.id)
     assert [d.id for d in exp.documents] == ["library:" + CARY]
-    assert exp.documents[0].text == "Mine."
+    assert exp.documents[0] == own
+    citation = WorkOrders(store).citation(order.id, own.id)
+    assert citation.origin == "experiment" and citation.entry_id is None
     CitationIndex(lab, exp).resolve("library:" + CARY)
 
 
@@ -150,10 +155,14 @@ def test_citation_names_the_library_source_and_revision(store, setup):
     assert orders.citation(order.id, "library:" + CARY).revision == 1
 
 
-def test_cli_cite_prints_the_library_origin(tmp_path, capsys, setup, store):
+def test_cli_citation_identifies_exact_entry_across_scopes(capsys, setup, store):
     from labfactory.cli import main
-    entry = library.add(store, "Ana", TEXT, source_id=CARY)
-    order = order_for(store, setup, entry)
+    shared = library.add(store, "Ana", TEXT, source_id=CARY)
+    private = library.add(store, "Ana", "Lab-specific text.", source_id=CARY, lab_id=setup.lab_id)
     path = store.connection.execute("PRAGMA database_list").fetchone()["file"]
-    assert main(["--db", path, "wo", "citation", order.id, "library:" + CARY]) == 0
-    assert capsys.readouterr().out.splitlines()[0] == f"library {CARY} revision 1"
+    for entry in (shared, private):
+        order = order_for(store, setup, entry)
+        citation = WorkOrders(store).citation(order.id, "library:" + CARY)
+        assert library.get(store, citation.entry_id)["text"] == citation.document.text
+        assert main(["--db", path, "wo", "citation", order.id, "library:" + CARY]) == 0
+        assert capsys.readouterr().out.splitlines()[0] == f"library {CARY} revision 1 (entry {entry['id']})"

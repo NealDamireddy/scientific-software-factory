@@ -1,6 +1,6 @@
 """SQLite storage for immutable lab and experiment revisions."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 import json
@@ -251,7 +251,10 @@ def _record_data(record: Lab | Experiment) -> dict:
 
 
 class Store:
+    storage_errors = (sqlite3.Error,)
+
     def __init__(self, path: str | os.PathLike):
+        self._after_commit: list[Callable[[], None]] = []
         self.connection = sqlite3.connect(path, isolation_level=None, timeout=5.0)
         self.connection.row_factory = sqlite3.Row
         try:
@@ -314,22 +317,40 @@ class Store:
         ).fetchone()
         return json.loads(row["snapshot"]) if row is not None else None
 
+    def after_commit(self, operation: Callable[[], None]) -> None:
+        """Run a database-only follow-up once the current write transaction succeeds."""
+        self._after_commit.append(operation)
+
+    def _run_after_commit(self) -> None:
+        pending, self._after_commit = self._after_commit, []
+        for operation in pending:
+            operation()
+
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         if self.connection.in_transaction:
             # Context seeding and creating its first order form one atomic write.
+            pending = len(self._after_commit)
             self.connection.execute("SAVEPOINT nested_store_write")
             try:
                 yield self.connection
             except BaseException:
-                self.connection.execute("ROLLBACK TO nested_store_write")
+                del self._after_commit[pending:]
+                if self.connection.in_transaction:
+                    self.connection.execute("ROLLBACK TO nested_store_write")
                 raise
             finally:
-                self.connection.execute("RELEASE nested_store_write")
+                if self.connection.in_transaction:
+                    self.connection.execute("RELEASE nested_store_write")
             return
         self.connection.execute("BEGIN IMMEDIATE")
-        with self.connection:
-            yield self.connection
+        try:
+            with self.connection:
+                yield self.connection
+        except BaseException:
+            self._after_commit.clear()
+            raise
+        self._run_after_commit()
 
     @contextmanager
     def read_transaction(self) -> Iterator[sqlite3.Connection]:

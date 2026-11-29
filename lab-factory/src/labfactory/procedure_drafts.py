@@ -203,11 +203,16 @@ def add_source(store, order_id, reviewer, title, text, source_id=None):
         if draft["demo"]:
             procedure_demo.submit_with_method(orders, new.id, doc)
         else:
-            try:  # Validation failures only: they are raised before library.append opens a transaction.
-                library.append(store, reviewer, text.strip(), source_id=source_id, title=title.strip(),
-                               lab_id=order.lab_id)
-            except ContextError:
-                pass
+            def capture():
+                try:
+                    with store.transaction():
+                        library.append(store, reviewer, doc.text, source_id=source_id, title=doc.title,
+                                       lab_id=order.lab_id)
+                except (ContextError, *store.storage_errors):
+                    # The method passage is already saved in the experiment revision.
+                    pass
+
+            store.after_commit(capture)
         return new.id
 
 

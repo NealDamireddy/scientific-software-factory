@@ -54,7 +54,7 @@ def detail(store, key):
                 "contexts": json.loads(row["contexts"]), "history": _history(store, key)}
 
 
-def create(store, actor, data, prefix=PLOT_PREFIX, *, datasets=(), procedure=None, briefing=None):
+def create(store, actor, data, prefix=PLOT_PREFIX, *, datasets=(), procedure=None, briefing=None, project_snapshot=None):
     if set(data) != {"request_id", "objective", "project"}:
         raise ContextError("Supply a request UUID, objective and project selection.")
     try:
@@ -70,7 +70,9 @@ def create(store, actor, data, prefix=PLOT_PREFIX, *, datasets=(), procedure=Non
             if prior["actor"] != actor or prior["request_digest"] != stamp:
                 raise WorkOrderError("This request ID has already been used.")
         else:
-            if prefix == PLOT_PREFIX and data["project"] == "stage-example":
+            if project_snapshot is not None:
+                contexts = [dict(project_snapshot)]
+            elif prefix == PLOT_PREFIX and data["project"] == "stage-example":
                 contexts = stage_plot.example_contexts()
             else:
                 contexts = [analysis_context.snapshot(store, data["project"], include_project_documents=prefix == APP_PREFIX)]

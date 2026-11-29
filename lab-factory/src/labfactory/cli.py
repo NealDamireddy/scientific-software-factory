@@ -138,7 +138,8 @@ def _operate(args, store: Store) -> None:
     elif args.command == "citation":
         citation = orders.citation(args.order, args.document_id)
         document = citation.document
-        print(f"{citation.origin} {citation.record_id} revision {citation.revision}")
+        entry = f" (entry {citation.entry_id})" if citation.entry_id is not None else ""
+        print(f"{citation.origin} {citation.record_id} revision {citation.revision}{entry}")
         print(f"document: {_one_line(document.id)}")
         print(f"kind: {document.kind}")
         print(f"title: {_one_line(document.title)}")

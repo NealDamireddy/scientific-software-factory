@@ -2,7 +2,7 @@
 
 import re
 
-from . import references
+from . import library, references
 from .context import ContextError, Document, Experiment, Instrument, Lab, canonical_digest, canonical_json
 from .store import Store
 from .workorders import WorkOrderError, WorkOrders
@@ -78,6 +78,11 @@ def create_order(store: Store, reviewer: str, request: dict, *, draft=False) -> 
         tuple(instrument.id for instrument in instruments), source_documents(snapshot),
     )
     with store.transaction() as db:
+        source_ids = [finding["id"] for finding in snapshot["findings"]]
+        shared = library.visible(store, None, source_ids)
+        entries = [shared[source_id] for source_id in source_ids if source_id in shared]
+        if len(entries) > library.MAX_PINNED or sum(entry["bytes"] for entry in entries) > library.MAX_PINNED_BYTES:
+            raise ContextError("The selected library text exceeds the order limit. Choose fewer sources.")
         store.put_lab(lab)
         store.put_experiment(experiment, allow_unassigned=True)
         if draft:
@@ -85,6 +90,8 @@ def create_order(store: Store, reviewer: str, request: dict, *, draft=False) -> 
             order = procedure_drafts.create(store, experiment.id, reviewer)
         else:
             order = WorkOrders(store).create(experiment.id, "procedure", objective, actor=reviewer)
+        if entries:
+            library.pin(store, order.id, entries)
         db.execute(
             "INSERT INTO reference_briefs(work_order_id, snapshot) VALUES (?,?)",
             (order.id, canonical_json(snapshot)),
