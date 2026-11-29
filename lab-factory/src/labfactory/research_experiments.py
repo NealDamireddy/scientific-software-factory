@@ -98,6 +98,8 @@ def project_records(store, project, assets):
 
     def current(item):
         # A revised procedure draft is attached through the newest order in its chain.
+        # The walk stops at the last order present in this project's catalog, so an item keeps
+        # its next_order when the successor is outside the catalog.
         earlier = []
         while item.get("next_order") in catalog:
             earlier.append(item["id"])
