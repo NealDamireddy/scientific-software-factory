@@ -3,11 +3,13 @@ from __future__ import annotations
 import hashlib
 import io
 import tempfile
+import warnings
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 from .context import ContextError
-from .memory import LabMemoryError, add_node, get_node, instrument_node, link
+from .memory import LabMemoryError, add_node, get_node, instrument_node, link, node_id
 from .store import Store
 
 MAX_UPLOAD = 4 * 1024 * 1024
@@ -59,6 +61,12 @@ def _asm_metadata(asm: dict) -> dict:
 
 
 def _parse_asm(filename: str, data: bytes, vendor: str) -> tuple[str, dict]:
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=DeprecationWarning, module=r"allotropy(\.|$)")
+        return _parse_asm_quiet(filename, data, vendor)
+
+
+def _parse_asm_quiet(filename: str, data: bytes, vendor: str) -> tuple[str, dict]:
     try:
         from allotropy.parser_factory import Vendor
         from allotropy.to_allotrope import allotrope_from_io
@@ -98,20 +106,23 @@ def _extract(archive: zipfile.ZipFile, dest: Path) -> Path:
         raise ContextError("The archive must hold exactly one .D or .raw directory.")
     root = dest.resolve()
     total = 0
-    for info in infos:
-        target = (root / info.filename).resolve()
-        if root != target and root not in target.parents:
-            raise ContextError(f"Unsafe path in archive: {info.filename!r}")
-        if info.is_dir():
-            target.mkdir(parents=True, exist_ok=True)
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with archive.open(info) as source, open(target, "wb") as out:
-            while chunk := source.read(1024 * 1024):
-                total += len(chunk)
-                if total > MAX_UNPACKED:
-                    raise ContextError("The archive is larger than 50 MB uncompressed.")
-                out.write(chunk)
+    try:
+        for info in infos:
+            target = (root / info.filename).resolve()
+            if root != target and root not in target.parents:
+                raise ContextError(f"Unsafe path in archive: {info.filename!r}")
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(info) as source, open(target, "wb") as out:
+                while chunk := source.read(1024 * 1024):
+                    total += len(chunk)
+                    if total > MAX_UNPACKED:
+                        raise ContextError("The archive is larger than 50 MB uncompressed.")
+                    out.write(chunk)
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, OSError, zlib.error):
+        raise ContextError("The archive could not be extracted.") from None
     return root / next(iter(tops))
 
 
@@ -173,10 +184,12 @@ def import_file(store: Store, lab_id: str, actor: str, filename: str, data: byte
     body = {"format": fmt, "filename": filename, "file_digest": digest, "metadata": metadata,
             "instrument_match": match}
     with store.transaction() as db:
+        created = db.execute("SELECT 1 FROM memory_nodes WHERE id=?",
+                             (node_id(lab_id, "run", "import", digest),)).fetchone() is None
         db.execute("INSERT INTO memory_files (digest, name, size, data) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
                    (digest, filename, len(data), data))
         node = add_node(db, lab_id=lab_id, kind="run", body=body, actor=actor, source_kind="import",
                         source_ref=digest, ref=filename, source_digest=digest)
-        if instrument_id is not None:
+        if created and instrument_id is not None:
             link(db, node, instrument_node(db, lab_id, instrument_id), "uses_instrument")
         return get_node(db, node)

@@ -177,3 +177,28 @@ def test_cli_imports_directory_and_file(tmp_path, capsys):
                  "--vendor", "THERMO_FISHER_VISIONLITE", "--instrument", "uvvis-1", "--by", "Ada"]) == 0
     assert json.loads(capsys.readouterr().out)["body"]["instrument_match"] == "given"
     assert main(["--db", db, "memory", "import", "emory-biophys", str(FIXTURES / "visionlite_fixed.csv"), "--by", "Ada"]) == 1
+
+
+def test_zip_extraction_failures_are_domain_errors(lab_store):
+    pytest.importorskip("rainbow")
+    collision = _zip_raw({"a.D/x": "x", "a.D/x/y": "y"})
+    encrypted = _zip_raw({"a.D/x.ch": "secret"})
+    for header, offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):  # set the encrypted flag in both headers
+        at = encrypted.index(header) + offset
+        encrypted = encrypted[:at] + bytes([encrypted[at] | 1]) + encrypted[at + 1:]
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+        z.writestr("a.D/x.ch", b"payload-bytes")
+    corrupt = out.getvalue().replace(b"payload-bytes", b"payload-bytez")
+    for data in (collision, encrypted, corrupt):
+        with pytest.raises(ContextError, match="could not be extracted"):
+            memory_import.import_file(lab_store, "emory-biophys", "Ada", "x.zip", data)
+
+
+def test_reimport_does_not_add_edges_to_existing_node(lab_store):
+    pytest.importorskip("allotropy")
+    args = (lab_store, "emory-biophys", "Ada", "v.csv", _visionlite())
+    first = memory_import.import_file(*args, vendor="THERMO_FISHER_VISIONLITE")
+    second = memory_import.import_file(*args, vendor="THERMO_FISHER_VISIONLITE", instrument_id="uvvis-1")
+    assert second["id"] == first["id"] and second["body"]["instrument_match"] == "unconfirmed"
+    assert lab_store.connection.execute("SELECT COUNT(*) FROM memory_edges WHERE src=?", (first["id"],)).fetchone()[0] == 0

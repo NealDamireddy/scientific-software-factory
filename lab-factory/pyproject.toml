@@ -32,6 +32,7 @@ packages = ["src/labfactory", "src/lab_codex_worker"]
 "examples/b12-experiment.json" = "labfactory/examples/b12-experiment.json"
 
 [tool.uv]
-# allotropy caps jsonschema<4.18 (a perf note); mcp needs >=4.20. Allotropy does not use it on the import path.
-override-dependencies = ["jsonschema>=4.20"]
+# allotropy caps jsonschema<4.18 (perf note) and does validate with it on the import path, but mcp needs >=4.20;
+# memory_import clears allotropy's cached validator per call to work with the newer jsonschema.
+override-dependencies = ["jsonschema>=4.20,<5"]
 cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }, { file = "src/**/*.json" }, { file = "src/**/*.html" }]

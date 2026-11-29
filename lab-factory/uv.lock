@@ -9,7 +9,7 @@ resolution-markers = [
 ]
 
 [manifest]
-overrides = [{ name = "jsonschema", specifier = ">=4.20" }]
+overrides = [{ name = "jsonschema", specifier = ">=4.20,<5" }]
 
 [[package]]
 name = "allotropy"
