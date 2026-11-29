@@ -51,8 +51,72 @@ def _parser() -> argparse.ArgumentParser:
     requeue.add_argument("--claim", type=int, required=True, metavar="CLAIM_ID")
     requeue.add_argument("--by", required=True, metavar="REVIEWER")
     requeue.add_argument("--reason", required=True, metavar="TEXT")
+    _memory_parser(groups)
     groups.add_parser("serve", help="serve the four agent tools over stdio")
     return parser
+
+
+def _memory_parser(groups) -> None:
+    memory = groups.add_parser("memory", help="lab memory graph").add_subparsers(dest="command", required=True)
+
+    def command(name, *positional, by=False, **options):
+        sub = memory.add_parser(name)
+        for argument in positional:
+            sub.add_argument(argument)
+        for flag, kwargs in options.items():
+            sub.add_argument("--" + flag.replace("_", "-"), **kwargs)
+        if by:
+            sub.add_argument("--by", required=True, metavar="NAME")
+        return sub
+
+    command("overview", "lab")
+    command("node", "id", depth=dict(type=int, default=1))
+    command("queue", "lab")
+    command("note", "lab", text=dict(required=True), type=dict(choices=("correction", "deviation", "failure", "general"),
+            default="general"), about=dict(action="append", default=[], metavar="NODE"), by=True)
+    command("convention", "lab", text=dict(required=True), by=True)
+    command("maintenance", "lab", "instrument", text=dict(required=True),
+            event=dict(choices=("maintenance", "incident"), default="maintenance"), at=dict(metavar="DATE"), by=True)
+    command("calibration", "lab", "instrument", file=dict(type=Path, required=True), by=True)
+    command("promote", "id", note=dict(default=""), by=True)
+    command("dismiss", "id", reason=dict(required=True), by=True)
+    command("retire", "id", reason=dict(required=True), by=True)
+    command("steward", "lab", "person", by=True)
+    reuse = command("reuse", "resource", "project", note=dict(required=True), by=True)
+    reuse.add_argument("decision", choices=("allow", "deny"))
+    command("backfill")
+    command("demo")
+
+
+def _memory(args, store: Store) -> dict:
+    from . import memory, memory_capture, memory_read, memory_reuse
+    c = args.command
+    if c == "overview":
+        return memory_read.overview(store, args.lab)
+    if c == "node":
+        return memory_read.node_detail(store, args.id, args.depth)
+    if c == "queue":
+        return memory_read.queue(store, args.lab)
+    if c == "note":
+        return memory.add_note(store, args.lab, args.by, args.text, args.type, tuple(args.about))
+    if c == "convention":
+        return memory.add_convention(store, args.lab, args.by, args.text)
+    if c == "maintenance":
+        return memory.add_maintenance(store, args.lab, args.instrument, args.by, args.text, args.event, args.at)
+    if c == "calibration":
+        data = json.loads(args.file.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+        return memory.add_calibration(store, args.lab, args.instrument, args.by, data)
+    if c == "promote":
+        return memory.promote(store, args.id, args.by, args.note)
+    if c in ("dismiss", "retire"):
+        return getattr(memory, c)(store, args.id, args.by, args.reason)
+    if c == "steward":
+        return memory.add_steward(store, args.lab, args.person, args.by)
+    if c == "reuse":
+        return memory_reuse.decide_reuse(store, args.resource, args.project, args.by, args.decision, args.note)
+    if c == "backfill":
+        return memory_capture.backfill(store)
+    return memory_reuse.seed_demo(store)
 
 
 def _one_line(text: str) -> str:
@@ -115,6 +179,9 @@ def _operate(args, store: Store) -> None:
             print(procedure_drafts.add_source(store, args.id, "operator", None, None))
         else:
             print(procedure_drafts.add_source(store, args.id, "operator", args.title, args.file.read_text(encoding="utf-8")))
+        return
+    if args.group == "memory":
+        print(json.dumps(_memory(args, store), indent=2, sort_keys=True))
         return
     if args.group in ("lab", "experiment"):
         data = json.loads(args.file.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)

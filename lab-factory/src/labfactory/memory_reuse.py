@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import datetime
+import json
 import re
 import sqlite3
+from dataclasses import replace
+from pathlib import Path
 
 from . import experiment_catalog
 from .context import ContextError, canonical_digest, to_dict
@@ -164,3 +167,58 @@ def option_label(store: Store, item: dict) -> str:
 def request_decision(db: sqlite3.Connection, resource_id: str, target_project: str, actor: str) -> None:
     db.execute("INSERT OR IGNORE INTO memory_reuse_requests (resource_id, target_project, requested_by) "
                "VALUES (?, ?, ?)", (resource_id, target_project, actor))
+
+
+DEMO_LAB = "memory-demo-lab"
+DEMO_STEWARD = "Demo PI"
+DEMO_PROJECTS = ("Vitamin B12 assay", "Caffeine assay")
+DEMO_EVENT = "Replaced the deuterium lamp after intensity drift."
+
+
+def seed_demo(store: Store) -> dict:
+    """Create the memory demo lab once: two projects, a released procedure and a later lamp replacement.
+
+    The procedure runs on the first project's root experiment, which names the lab's instruments. The lamp
+    event follows the release, so the second project sees a warning when it considers reusing the procedure.
+    """
+    from . import investigations, memory
+    from .artifacts import ARTIFACT_EXAMPLES
+    from .context import lab_from_dict
+    from .workorders import WorkOrders
+    examples = Path(__file__).with_name("examples")
+    if not examples.is_dir():
+        examples = Path(__file__).resolve().parents[2] / "examples"
+    try:
+        lab, _ = store.get_lab(DEMO_LAB)
+    except NotFound:
+        data = json.loads((examples / "uvvis-lab.json").read_text(encoding="utf-8"))
+        lab = lab_from_dict({**data, "id": DEMO_LAB, "name": "Memory demo lab"})
+        store.put_lab(lab)
+    instruments = tuple(i.id for i in lab.instruments)
+    first, second = (investigations.register(store, title, lab_id=DEMO_LAB)["id"] for title in DEMO_PROJECTS)
+    for project in (first, second):
+        root, _ = store.get_experiment(project)
+        if root.instrument_ids != instruments:
+            store.put_experiment(replace(root, instrument_ids=instruments), allow_unassigned=True)
+    memory.add_steward(store, DEMO_LAB, DEMO_STEWARD, DEMO_STEWARD)
+    orders = WorkOrders(store)
+    row = store.connection.execute("SELECT id FROM work_orders WHERE experiment_id=? AND kind='procedure' "
+                                   "AND status='released' ORDER BY rowid LIMIT 1", (first,)).fetchone()
+    if row:
+        order = row["id"]
+    else:
+        # The example's second step cites an experiment document; the demo project has only the lab's SOP.
+        procedure = json.loads(json.dumps(ARTIFACT_EXAMPLES["procedure"]).replace("b12-protocol", "sop-cuvette"))
+        order = orders.create(first, "procedure", "Absorbance reading with the demo spectrophotometer").id
+        orders.claim(order, "Demo author")
+        if not orders.submit(order, "Demo author", procedure).passed:
+            raise LabMemoryError("The demo procedure failed its checks.")
+        orders.approve(order, DEMO_STEWARD, 1)
+    event = store.connection.execute("SELECT id FROM memory_nodes WHERE lab_id=? AND kind='maintenance' "
+                                     "AND json_extract(body,'$.text')=?", (DEMO_LAB, DEMO_EVENT)).fetchone()
+    if event:
+        event = event["id"]
+    else:
+        event = memory.add_maintenance(store, DEMO_LAB, instruments[0], DEMO_STEWARD, DEMO_EVENT)["id"]
+    return {"lab_id": DEMO_LAB, "projects": [first, second], "procedure": order, "maintenance": event,
+            "steward": DEMO_STEWARD}

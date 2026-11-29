@@ -139,3 +139,45 @@ def test_show_and_requeue_specific_claim(operator, capsys):
     assert "no longer active" in capsys.readouterr().err
     assert cli("wo", "show", "WO-1") == 0
     assert "claim: 2" in capsys.readouterr().out.splitlines()
+
+
+def test_cli_memory_note_and_overview(operator, capsys):
+    import json
+    cli, _ = operator
+    capsys.readouterr()
+    assert cli("memory", "steward", "emory-biophys", "Ada", "--by", "Ada") == 0
+    capsys.readouterr()
+    assert cli("memory", "note", "emory-biophys", "--text", "Lamp is noisy.", "--type", "failure", "--by", "Ada") == 0
+    note = json.loads(capsys.readouterr().out)
+    assert note["verified"] is False and note["body"]["note_type"] == "failure"
+    assert cli("memory", "queue", "emory-biophys") == 0
+    assert [n["id"] for n in json.loads(capsys.readouterr().out)["observed"]] == [note["id"]]
+    assert cli("memory", "promote", note["id"], "--by", "Ada") == 0
+    assert json.loads(capsys.readouterr().out)["verified"] is True
+    assert cli("memory", "overview", "emory-biophys") == 0
+    assert json.loads(capsys.readouterr().out)
+    assert cli("memory", "node", note["id"], "--depth", "2") == 0
+    assert json.loads(capsys.readouterr().out)["node"]["id"] == note["id"]
+    assert cli("memory", "promote", note["id"], "--by", "Bob") == 1
+    assert "not a steward" in capsys.readouterr().err
+    assert cli("memory", "overview", "nowhere") == 1
+    assert capsys.readouterr().err.startswith("error:")
+
+
+def test_cli_memory_demo_is_idempotent(tmp_path, capsys):
+    import json
+    db = str(tmp_path / "demo.db")
+    assert main(["--db", db, "memory", "demo"]) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert main(["--db", db, "memory", "demo"]) == 0
+    assert json.loads(capsys.readouterr().out) == first
+    assert first["lab_id"] == "memory-demo-lab" and len(first["projects"]) == 2
+    assert main(["--db", db, "memory", "backfill"]) == 0
+    capsys.readouterr()
+    assert main(["--db", db, "memory", "reuse", first["procedure"], first["projects"][1], "allow",
+                 "--by", "Demo PI", "--note", "Checked."]) == 0
+    assert json.loads(capsys.readouterr().out)["warnings"]
+    with Store(db) as store:
+        count = store.connection.execute("SELECT COUNT(*) FROM memory_nodes WHERE kind='maintenance'").fetchone()[0]
+        orders = store.connection.execute("SELECT COUNT(*) FROM work_orders").fetchone()[0]
+    assert (count, orders) == (1, 1)
