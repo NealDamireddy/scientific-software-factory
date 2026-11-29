@@ -39,14 +39,12 @@ def for_kind(kind, pinned):
     return [skill for skill in pinned if "stage" not in skill or skill["stage"] in stages]
 
 
-def find_references(objective, instruments):
+def find_references(objective, instrument_labels):
     query = " ".join(objective.split())
     if len(query) > QUERY_LIMIT:
         query = query[:QUERY_LIMIT].rsplit(" ", 1)[0] if query[QUERY_LIMIT] != " " else query[:QUERY_LIMIT]
     try:
-        models = {references.model_for(text) for text in
-                  [objective, *(f"{i.name} {i.model}" for i in instruments)]} - {None}
-        scope = models.pop() if len(models) == 1 else "all"
+        scope = references.model_for(objective, *instrument_labels) or "all"
         result = references.search(scope, query)
         findings = [{key: row[key] for key in FINDING_FIELDS} for row in result["findings"][:MAX_REFERENCES]]
         if not findings:
@@ -60,8 +58,8 @@ def find_references(objective, instruments):
         return None
 
 
-def build(kind, pinned, objective, instruments):
-    briefing = {"skills": for_kind(kind, pinned), "reference_library": find_references(objective, instruments)}
+def build(kind, pinned, objective, instrument_labels):
+    briefing = {"skills": for_kind(kind, pinned), "reference_library": find_references(objective, instrument_labels)}
     briefing = {key: value for key, value in briefing.items() if value}
     return briefing or None
 

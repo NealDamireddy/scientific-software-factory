@@ -165,6 +165,36 @@ def test_new_app_gets_result_skills_in_its_pinned_context(store):
     assert resource["briefing"]["skills"][0]["id"] == "calibration"
 
 
+@pytest.mark.parametrize(("objective", "prefix"), [
+    ("Check wavelength accuracy", analysis_requests.APP_PREFIX),
+    ("Check wavelength accuracy using a drift plot", analysis_requests.PLOT_PREFIX),
+])
+def test_app_briefing_uses_selected_lab_and_experiment_revisions(
+        store, uvvis_lab_dict, b12_experiment_dict, objective, prefix):
+    from labfactory.context import experiment_from_dict, lab_from_dict
+
+    instrument = uvvis_lab_dict["instruments"][0]
+    instrument["model"] = "Agilent Cary 60"
+    store.put_lab(lab_from_dict(uvvis_lab_dict))
+    project = experiment_from_dict(b12_experiment_dict)
+    store.put_experiment(project)
+    instrument.update(id="replacement", model="GENESYS 150 UV-Vis")
+    store.put_lab(lab_from_dict(uvvis_lab_dict))
+    store.put_experiment(experiment_from_dict({**b12_experiment_dict, "instrument_ids": ["replacement"]}))
+
+    selection = {"experiment_id": project.id, "experiment_revision": 1, "lab_revision": 1,
+                 "experiment_document_ids": [], "lab_document_ids": []}
+    req = {**request(project.id, objective, kind="app", data="new"), "analysis_sources": selection}
+    resource, = investigations.resolve(store, "Reviewer", req)["resources"]
+    assert resource["id"].startswith(prefix)
+    context, = analysis_requests.detail(store, resource["id"])["contexts"]
+    assert context["lab"]["instruments"][0]["model"] == "Agilent Cary 60"
+    library = context["briefing"]["reference_library"]
+    assert library["instrument"]["id"] == "agilent-cary-60"
+    assert "agilent-cary-60-user-guide" in [source["id"] for source in library["findings"]]
+    assert resource["briefing"] == briefing.summary(context["briefing"])
+
+
 def test_reused_resources_carry_no_briefing(store):
     p = investigations.register(store, "References")["id"]
     upload(store, p, "Tuesday-a.csv")
