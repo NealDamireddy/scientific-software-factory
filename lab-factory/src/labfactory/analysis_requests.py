@@ -145,6 +145,9 @@ def submit(store, key, worker, artifact):
         db.execute("INSERT INTO drift_turns(request_id,turn,worker,submission) VALUES(?,?,?,?)",
                    (key, turn, worker, canonical_json(payload)))
         db.execute("UPDATE drift_requests SET status=?,html=?,artifact_digest=? WHERE id=?", (state, html, digest, key))
+        if state == "ready":
+            from . import memory_capture
+            memory_capture.on_app_ready(store, key)
     return {"status": state, "turn": turn}
 
 

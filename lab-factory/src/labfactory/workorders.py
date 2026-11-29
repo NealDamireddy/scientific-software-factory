@@ -351,6 +351,8 @@ class WorkOrders:
                 raise WorkOrderError(f"submission {submission} fails current checks: {failures}")
             self._transition(id, "in_review", "released", latest.worker, submission)
             self._event(id, "approved", person, submission, latest.artifact_digest)
+            from . import memory_capture
+            memory_capture.on_release(self.store, order, submission)
             return self.get(id)
 
     def reject(self, id: str, person: str, submission: int, reason: str) -> WorkOrder:
@@ -358,9 +360,11 @@ class WorkOrders:
         if not isinstance(reason, str) or not reason.strip():
             raise WorkOrderError("rejection needs a reason")
         with self.store.transaction():
-            self._reviewed(id, submission)
+            order, _ = self._reviewed(id, submission)
             self._transition(id, "in_review", "open", None)
             self._event(id, "rejected", person, submission, reason)
+            from . import memory_capture
+            memory_capture.on_rejection(self.store, order, submission, person, reason)
             return self.get(id)
 
     def latest_rejection(self, id: str) -> dict | None:

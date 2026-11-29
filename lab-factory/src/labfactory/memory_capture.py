@@ -1,0 +1,161 @@
+"""Record releases, corrections, supersession and ready apps in the lab memory graph."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from . import analysis_requests, experiment_catalog
+from .context import ContextError, canonical_digest, to_dict
+from .memory import add_node, current_calibration, instrument_node, link
+from .store import NotFound, Store
+from .workorders import WorkOrder, WorkOrders
+
+
+def project_for_experiment(db: sqlite3.Connection, experiment_id: str | None) -> str | None:
+    if not isinstance(experiment_id, str) or not experiment_id:
+        return None
+    parent = db.execute("SELECT project_id FROM research_investigations WHERE context_id=?",
+                        (experiment_id,)).fetchone()
+    if parent:
+        return parent[0]
+    row = db.execute("SELECT json_extract(body,'$.lab_id') FROM records WHERE kind='experiment' AND id=? "
+                     "ORDER BY number DESC LIMIT 1", (experiment_id,)).fetchone()
+    if row is None or experiment_catalog.is_generated(experiment_id, row[0]):
+        return None
+    return experiment_id
+
+
+def project_for_order(store: Store, order: WorkOrder) -> str | None:
+    db = store.connection
+    candidates = []
+    intake = db.execute("SELECT json_extract(profile,'$.project.id'), "
+                        "json_extract(profile,'$.research_context.experiment.id') "
+                        "FROM tabular_intakes WHERE work_order_id=?", (order.id,)).fetchone()
+    if intake:
+        candidates.extend(intake)
+    attached = db.execute("SELECT project_id FROM research_app_projects WHERE app_id=?", (order.id,)).fetchone()
+    if attached:
+        candidates.append(attached[0])
+    candidates.append(order.experiment_id)
+    for candidate in candidates:
+        if project := project_for_experiment(db, candidate):
+            return project
+    return None
+
+
+def memory_lab(store: Store, project: str | None, fallback_lab: str) -> str:
+    if project is None:
+        return fallback_lab
+    try:
+        return store.get_experiment(project)[0].lab_id
+    except NotFound:
+        return fallback_lab
+
+
+def _drift(store: Store, resource_id: str):
+    row = store.connection.execute("SELECT objective, contexts FROM drift_requests WHERE id=?",
+                                   (resource_id,)).fetchone()
+    if row is None:
+        raise NotFound("Unknown analysis request.")
+    contexts = json.loads(row["contexts"])
+    attached = store.connection.execute("SELECT project_id FROM research_app_projects WHERE app_id=?",
+                                        (resource_id,)).fetchone()
+    project = project_for_experiment(store.connection, attached[0] if attached else (
+        contexts[0].get("experiment", {}).get("id") if len(contexts) == 1 else None))
+    pinned = next((c["lab"]["id"] for c in contexts if c.get("lab", {}).get("id")), None)
+    return row["objective"], contexts, project, memory_lab(store, project, pinned or "")
+
+
+def _resource(store: Store, resource_id: str, *, kind, title, resource_kind, source_kind, lab, project) -> str:
+    return add_node(store.connection, lab_id=lab, kind=kind, body={"title": title, "resource_kind": resource_kind},
+                    actor="system", source_kind=source_kind, source_ref=resource_id, ref=resource_id,
+                    project_id=project)
+
+
+def _order_node(store: Store, order: WorkOrder) -> tuple[str, str, str | None]:
+    project = project_for_order(store, order)
+    lab = memory_lab(store, project, order.lab_id)
+    kind = "application" if order.kind == "analysis_app" else "protocol"
+    node = _resource(store, order.id, kind=kind, title=order.objective, resource_kind=order.kind,
+                     source_kind="work_order", lab=lab, project=project)
+    return node, lab, project
+
+
+def _drift_node(store: Store, resource_id: str):
+    title, contexts, project, lab = _drift(store, resource_id)
+    node = _resource(store, resource_id, kind="application", title=title,
+                     resource_kind=analysis_requests.kind(resource_id), source_kind="drift_request",
+                     lab=lab, project=project)
+    return node, lab, project, contexts
+
+
+def resource_node(store: Store, resource_id: str) -> str:
+    if resource_id.startswith(analysis_requests.PREFIXES):
+        return _drift_node(store, resource_id)[0]
+    return _order_node(store, WorkOrders(store).get(resource_id))[0]
+
+
+def _project_instruments(store: Store, project: str | None, lab_id: str) -> list[tuple[str, dict]]:
+    if project is None:
+        return []
+    try:
+        experiment, _ = store.get_experiment(project)
+        lab, _ = store.get_lab(lab_id)
+    except (NotFound, ContextError):
+        return []
+    return [(key, to_dict(lab.instrument(key))) for key in experiment.instrument_ids if lab.instrument(key)]
+
+
+def _record_basis(store: Store, node: str, lab_id: str, resource_id: str, submission: int | None,
+                  instruments) -> None:
+    db = store.connection
+    for instrument_id, data in instruments:
+        link(db, node, instrument_node(db, lab_id, instrument_id), "uses_instrument")
+        db.execute("INSERT INTO memory_release_basis (resource_id, submission, instrument_id, instrument_digest, "
+                   "calibration_node) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                   (resource_id, submission, instrument_id, canonical_digest(data),
+                    current_calibration(db, lab_id, instrument_id)))
+
+
+def on_release(store: Store, order: WorkOrder, submission: int) -> None:
+    node, lab_id, project = _order_node(store, order)
+    if lab_id == order.lab_id:
+        try:
+            lab, _ = store.get_lab(order.lab_id, order.lab_revision)
+            experiment, _ = store.get_experiment(order.experiment_id, order.experiment_revision)
+        except (NotFound, ContextError):
+            instruments = []
+        else:
+            instruments = [(key, to_dict(lab.instrument(key))) for key in experiment.instrument_ids
+                           if lab.instrument(key)]
+    else:
+        instruments = _project_instruments(store, project, lab_id)
+    _record_basis(store, node, lab_id, order.id, submission, instruments)
+
+
+def on_rejection(store: Store, order: WorkOrder, submission: int, person: str, reason: str) -> None:
+    target, lab_id, project = _order_node(store, order)
+    note = add_node(store.connection, lab_id=lab_id, kind="note", body={"text": reason, "note_type": "correction"},
+                    actor=person, source_kind="rejection", source_ref=f"{order.id}#{submission}", project_id=project)
+    link(store.connection, note, target, "about")
+
+
+def on_supersede(store: Store, previous_order: str | None, new_order: str) -> None:
+    if previous_order is None:
+        return
+    link(store.connection, resource_node(store, new_order), resource_node(store, previous_order), "supersedes")
+
+
+def on_app_ready(store: Store, request_id: str) -> None:
+    node, lab_id, project, contexts = _drift_node(store, request_id)
+    instruments, seen = [], set()
+    for context in contexts:
+        lab = context.get("lab", {})
+        found = ([(i["id"], i) for i in lab.get("instruments", ())] if lab.get("id") == lab_id
+                 else _project_instruments(store, project, lab_id))
+        for instrument_id, data in found:
+            if instrument_id not in seen:
+                seen.add(instrument_id)
+                instruments.append((instrument_id, data))
+    _record_basis(store, node, lab_id, request_id, None, instruments)

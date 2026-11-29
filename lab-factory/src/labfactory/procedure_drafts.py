@@ -131,6 +131,8 @@ def create(store, experiment_id, reviewer, *, previous=None, demo=False):
         order = WorkOrders(store).create(experiment_id, "procedure", experiment.goal, actor=reviewer)
         db.execute("INSERT INTO procedure_drafts(work_order_id,previous_order,demo) VALUES (?,?,?)",
                    (order.id, previous, int(demo)))
+        from . import memory_capture
+        memory_capture.on_supersede(store, previous, order.id)
         return order
 
 
