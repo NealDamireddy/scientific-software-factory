@@ -1,0 +1,157 @@
+from copy import deepcopy
+from dataclasses import replace
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from labfactory import investigations, memory, memory_reuse
+from labfactory.context import ContextError, Document, lab_from_dict
+from labfactory.workorders import WorkOrders
+
+LAB = "emory-biophys"
+
+
+def _release_procedure(store, project, title, citations=("sop-cuvette",)):
+    orders = WorkOrders(store)
+    order = orders.create(project, "procedure", title)
+    orders.claim(order.id, "Author")
+    assert orders.submit(order.id, "Author", {"steps": [{"text": "Record the reading.",
+                                                          "citations": list(citations)}]}).passed
+    assert orders.approve(order.id, "Reviewer", 1).status == "released"
+    return order.id
+
+
+@pytest.fixture
+def lab(store, uvvis_lab_dict):
+    store.put_lab(lab_from_dict(uvvis_lab_dict))
+    memory.add_steward(store, LAB, "pi", "pi")
+    a = investigations.register(store, "Vitamin study", lab_id=LAB)["id"]
+    b = investigations.register(store, "Riboflavin study", lab_id=LAB)["id"]
+    for project in (a, b):
+        root, _ = store.get_experiment(project)
+        store.put_experiment(replace(root, instrument_ids=("uvvis-1",)), allow_unassigned=True)
+    order = _release_procedure(store, a, "Optical handling")
+    return SimpleNamespace(a=a, b=b, order=order, data=uvvis_lab_dict)
+
+
+def _change_firmware(store, data, firmware="2.4.0"):
+    changed = deepcopy(data)
+    changed["instruments"][0]["firmware"] = firmware
+    store.put_lab(lab_from_dict(changed))
+
+
+def _candidate(store, lab):
+    found = [c for c in memory_reuse.cross_project_candidates(store, lab.b) if c["id"] == lab.order]
+    return found[0] if found else None
+
+
+def _codes(warnings):
+    return [w["code"] for w in warnings]
+
+
+def test_clean_candidate_is_offered_and_allowed(store, lab):
+    candidate = _candidate(store, lab)
+    assert candidate["kind"] == "procedure" and candidate["status"] == "released"
+    assert (candidate["origin_project"], candidate["warnings"], candidate["reuse"]) == (lab.a, [], "allowed")
+    assert all(c["origin_project"] != lab.a or c["id"] != lab.order
+               for c in memory_reuse.cross_project_candidates(store, lab.a))
+
+
+def test_firmware_change_warns_and_needs_decision(store, lab):
+    _change_firmware(store, lab.data)
+    warnings = memory_reuse.warnings_for(store, lab.order)
+    assert _codes(warnings) == ["instrument_changed"] and warnings[0]["instrument_id"] == "uvvis-1"
+    assert _candidate(store, lab)["reuse"] == "needs_decision"
+    removed = deepcopy(lab.data)
+    removed["instruments"] = []
+    store.put_lab(lab_from_dict(removed))
+    assert "removed" in memory_reuse.warnings_for(store, lab.order)[0]["detail"]
+
+
+def test_maintenance_and_calibration_warnings(store, lab):
+    maintenance = memory.add_maintenance(store, LAB, "uvvis-1", "tech", "Replaced the deuterium lamp.")
+    calibration = memory.add_calibration(store, LAB, "uvvis-1", "tech", {
+        "performed_at": "2026-11-20", "performed_by": "tech", "curve": {"slope": 1.0}})
+    assert _codes(memory_reuse.warnings_for(store, lab.order)) == ["maintenance"]
+    memory.promote(store, calibration["id"], "pi")
+    warnings = memory_reuse.warnings_for(store, lab.order)
+    assert _codes(warnings) == ["calibration_changed", "maintenance"]
+    assert all(w["instrument_id"] == "uvvis-1" for w in warnings)
+    memory.dismiss(store, maintenance["id"], "pi", "Logged on the wrong instrument.")
+    assert _codes(memory_reuse.warnings_for(store, lab.order)) == ["calibration_changed"]
+    assert _candidate(store, lab)["reuse"] == "needs_decision"
+
+
+def test_expired_lot_warns(store, lab):
+    calibration = memory.add_calibration(store, LAB, "uvvis-1", "tech", {
+        "performed_at": "2019-06-01", "performed_by": "tech", "curve": {"slope": 1.0},
+        "standard": {"name": "Cyanocobalamin", "lot": "L-42", "expires": "2020-01-01"}})
+    memory.promote(store, calibration["id"], "pi")
+    warnings = memory_reuse.warnings_for(store, lab.order)
+    assert _codes(warnings) == ["calibration_changed", "lot_expired"]
+    assert "L-42" in warnings[1]["detail"] and "2020-01-01" in warnings[1]["detail"]
+
+
+def test_retired_note_cited_by_release_warns(store, lab):
+    note = memory.add_note(store, LAB, "tech", "Warm the lamp for 20 minutes.")
+    memory.promote(store, note["id"], "pi")
+    order = _release_procedure(store, lab.a, "Lamp warm-up", citations=(f"memory:{note['id']}",))
+    assert memory_reuse.warnings_for(store, order) == []
+    memory.retire(store, note["id"], "pi", "Superseded by the new lamp.")
+    assert _codes(memory_reuse.warnings_for(store, order)) == ["retired_note"]
+
+
+def test_allow_expires_when_warnings_change(store, lab):
+    _change_firmware(store, lab.data)
+    decided = memory_reuse.decide_reuse(store, lab.order, lab.b, "pi", "allow", "Firmware change is cosmetic.")
+    assert decided["reuse"] == "allowed"
+    assert decided["warnings_digest"] == memory_reuse.warnings_digest(memory_reuse.warnings_for(store, lab.order))
+    assert _candidate(store, lab)["reuse"] == "allowed"
+    memory.add_maintenance(store, LAB, "uvvis-1", "tech", "Replaced the lamp.")
+    assert _candidate(store, lab)["reuse"] == "needs_decision"
+
+
+def test_deny_drops_candidate(store, lab):
+    _change_firmware(store, lab.data)
+    with pytest.raises(ContextError):
+        memory_reuse.decide_reuse(store, lab.order, lab.b, "pi", "maybe", "Unsure.")
+    memory_reuse.decide_reuse(store, lab.order, lab.b, "pi", "deny", "The new firmware changes the gain.")
+    assert _candidate(store, lab) is None
+    warnings = memory_reuse.warnings_for(store, lab.order)
+    assert memory_reuse.reuse_state(store.connection, lab.order, lab.b, warnings) == "denied"
+
+
+def test_non_steward_cannot_decide(store, lab):
+    _change_firmware(store, lab.data)
+    with pytest.raises(memory.NotSteward):
+        memory_reuse.decide_reuse(store, lab.order, lab.b, "student", "allow", "Looks fine.")
+    assert not store.connection.execute("SELECT 1 FROM memory_reuse_decisions").fetchone()
+
+
+def test_shared_workspace_projects_do_not_share(store):
+    a = investigations.register(store, "Trace archive")["id"]
+    b = investigations.register(store, "Trace review")["id"]
+    root, _ = store.get_experiment(a)
+    store.put_experiment(replace(root, documents=(Document("worksheet", "sop", "Worksheet", "Lab notebook",
+                                                           "Record each reading."),)), allow_unassigned=True)
+    _release_procedure(store, a, "Optical handling", citations=("worksheet",))
+    assert memory.is_shared_lab(store, store.get_experiment(b)[0].lab_id)
+    assert memory_reuse.cross_project_candidates(store, b) == []
+
+
+def test_investigation_waits_for_steward(store, lab):
+    _change_firmware(store, lab.data)
+    req = dict(project_id=lab.b, objective="Optical handling", request_id=str(uuid4()), choices={})
+    result = investigations.resolve(store, "Reviewer", req)
+    assert result["message"] == "A lab steward must decide whether this work from another project can be reused here."
+    waiting, = result["needs_decision"]
+    assert (waiting["id"], waiting["kind"], waiting["title"], waiting["origin_project"]) == (
+        lab.order, "procedure", "Optical handling", lab.a)
+    assert _codes(waiting["warnings"]) == ["instrument_changed"]
+    assert not store.connection.execute("SELECT 1 FROM research_investigations").fetchone()
+    assert [tuple(r) for r in store.connection.execute(
+        "SELECT resource_id, target_project, requested_by FROM memory_reuse_requests")] == [(lab.order, lab.b, "Reviewer")]
+    memory_reuse.decide_reuse(store, lab.order, lab.b, "pi", "allow", "Checked the firmware notes.")
+    procedure, = investigations.resolve(store, "Reviewer", req)["resources"]
+    assert (procedure["id"], procedure["origin_project"], procedure["reused"]) == (lab.order, lab.a, True)

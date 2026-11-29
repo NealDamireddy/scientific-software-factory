@@ -4,7 +4,7 @@ import json
 import re
 from uuid import UUID
 
-from . import analysis_requests, experiment_catalog, first_draft, procedure_drafts, research_experiments, tabular_service
+from . import analysis_requests, experiment_catalog, first_draft, memory_reuse, procedure_drafts, research_experiments, tabular_service
 from .context import ContextError, Experiment, Lab, canonical_digest, canonical_json, to_dict
 from .store import NotFound
 from .artifacts import render_artifact
@@ -419,6 +419,7 @@ def resolve(store, actor, data):
             raise WorkOrderError("This ID was already used for another experiment.")
         all_assets = resources(store, project, include_history=True)
         assets = _current_project_resources(all_assets)
+        assets += memory_reuse.cross_project_candidates(store, project)
         kind = choices.get("kind") or intent(objective)
         if not kind:
             named_kinds = {"app" if a["kind"] == "data" else a["kind"] for a in _named(objective.casefold(), assets)}
@@ -501,6 +502,12 @@ def resolve(store, actor, data):
                 options = [(a["id"], a["title"] + " · " + a["id"]) for a in options]
                 options.append(("new", "Continue without a procedure" if reference_only else "Create a new " + category))
                 return _question(category, prompt, options)
+        waiting = [a for a in picked.values() if a.get("reuse") == "needs_decision"]
+        if waiting:
+            for item in waiting:
+                memory_reuse.request_decision(db, item["id"], project, actor)
+            return {"needs_decision": [{field: item[field] for field in ("id", "kind", "title", "origin_project", "warnings")}
+                                       for item in waiting], "message": memory_reuse.MESSAGE}
         selected = [dict(dataset, reused=True) for dataset in datasets]
         if "procedure" in picked and "procedure" not in kinds:
             selected.append(dict(picked["procedure"], reused=True))
