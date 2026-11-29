@@ -13,6 +13,8 @@ from .store import NotFound, Store
 
 _CITED = re.compile(r"memory:(mem-[0-9a-f]{24})")
 MESSAGE = "A lab steward must decide whether this work from another project can be reused here."
+_NO_BASIS = {"code": "no_release_basis",
+             "detail": "Released before lab memory recorded which instruments and calibration it relied on."}
 
 
 def _resource(db: sqlite3.Connection, resource_id: str):
@@ -33,7 +35,7 @@ def warnings_for(store: Store, resource_id: str) -> list[dict]:
     db = store.connection
     resource = _resource(db, resource_id)
     if resource is None:
-        return []
+        return [dict(_NO_BASIS)]
     lab_id = resource["lab_id"]
     try:
         lab, _ = store.get_lab(lab_id)
@@ -41,8 +43,11 @@ def warnings_for(store: Store, resource_id: str) -> list[dict]:
         lab = None
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     warnings = []
-    for basis in db.execute("SELECT instrument_id, instrument_digest, calibration_node, recorded_at "
-                            "FROM memory_release_basis WHERE resource_id=?", (resource_id,)).fetchall():
+    bases = db.execute("SELECT instrument_id, instrument_digest, calibration_node, recorded_at "
+                       "FROM memory_release_basis WHERE resource_id=?", (resource_id,)).fetchall()
+    if not bases:
+        warnings.append(dict(_NO_BASIS))
+    for basis in bases:
         key = basis["instrument_id"]
         instrument = lab.instrument(key) if lab is not None else None
         if instrument is None:
@@ -140,6 +145,18 @@ def cross_project_candidates(store: Store, project: str) -> list[dict]:
             if state != "denied":
                 result.append({**item, "origin_project": origin, "warnings": warnings, "reuse": state})
     return result
+
+
+def option_label(store: Store, item: dict) -> str:
+    label = item["title"] + " · " + item["id"]
+    if "origin_project" not in item:
+        return label
+    label += " · from " + store.get_experiment(item["origin_project"])[0].title
+    if warnings := item["warnings"]:
+        count = len(warnings)
+        codes = ", ".join(dict.fromkeys(w["code"] for w in warnings))
+        label += f" · {count} warning{'s' if count != 1 else ''}: {codes}"
+    return label
 
 
 def request_decision(db: sqlite3.Connection, resource_id: str, target_project: str, actor: str) -> None:

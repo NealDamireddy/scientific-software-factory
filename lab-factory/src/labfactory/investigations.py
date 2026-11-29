@@ -419,10 +419,11 @@ def resolve(store, actor, data):
             raise WorkOrderError("This ID was already used for another experiment.")
         all_assets = resources(store, project, include_history=True)
         assets = _current_project_resources(all_assets)
-        assets += memory_reuse.cross_project_candidates(store, project)
+        foreign = memory_reuse.cross_project_candidates(store, project)
         kind = choices.get("kind") or intent(objective)
         if not kind:
-            named_kinds = {"app" if a["kind"] == "data" else a["kind"] for a in _named(objective.casefold(), assets)}
+            named = _named(objective.casefold(), assets) or _named(objective.casefold(), foreign)
+            named_kinds = {"app" if a["kind"] == "data" else a["kind"] for a in named}
             if len(named_kinds) == 1:
                 kind = named_kinds.pop()
         if not kind and data.get("start_experiment") and not experiment and _scientific_question(objective):
@@ -445,9 +446,13 @@ def resolve(store, actor, data):
             if question:
                 return question
         categories = ["procedure", "app"] if "app" in kinds else ["procedure"]
-        for category in categories:
+        handled = set()
+        # Work from another project in this lab is considered only when this project has no option of its own.
+        for category, scope in [(c, s) for c in categories for s in (assets, assets + [a for a in foreign if a["kind"] == c])]:
+            if category in handled:
+                continue
             reference_only = category == "procedure" and category not in kinds
-            pool = [a for a in assets if a["kind"] == category and a["status"] in ("ready", "released")]
+            pool = [a for a in scope if a["kind"] == category and a["status"] in ("ready", "released")]
             options = _candidates(objective, pool, category)
             if reference_only and not _terms(objective) and not re.search(_PROC, objective, re.I):
                 options = []
@@ -456,7 +461,7 @@ def resolve(store, actor, data):
             if reference_only and source_procedure and not options:
                 options = [a for a in pool if a["id"] == source_procedure]
             if not options and not reference_only:
-                options = [a for a in assets if a["kind"] == category and a["title"].casefold() == objective.casefold()]
+                options = [a for a in scope if a["kind"] == category and a["title"].casefold() == objective.casefold()]
             if category == "app" and len(datasets) > 1:
                 digests = sorted(d["digest"] for d in datasets)
                 options = [a for a in options if not a.get("tabular") and not a.get("dataset_digest")
@@ -475,6 +480,9 @@ def resolve(store, actor, data):
                 options = []
             if not reference_only and re.search(r"\b(?:brand[- ]new|create a new|build a new|draft a new)\b", objective, re.I):
                 options = []
+            if not options and scope is assets and any(a["kind"] == category for a in foreign):
+                continue
+            handled.add(category)
             choice = choices.get(category)
             weak_match = (len(options) == 1 and options[0]["id"] != source_procedure
                           and not _named(objective.casefold(), options)
@@ -499,7 +507,7 @@ def resolve(store, actor, data):
             elif options:
                 prompt = {"procedure": "Which project procedure fits this request?",
                           "app": "Which project analysis app fits this request?"}[category]
-                options = [(a["id"], a["title"] + " · " + a["id"]) for a in options]
+                options = [(a["id"], memory_reuse.option_label(store, a)) for a in options]
                 options.append(("new", "Continue without a procedure" if reference_only else "Create a new " + category))
                 return _question(category, prompt, options)
         waiting = [a for a in picked.values() if a.get("reuse") == "needs_decision"]

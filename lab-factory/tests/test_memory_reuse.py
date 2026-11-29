@@ -155,3 +155,37 @@ def test_investigation_waits_for_steward(store, lab):
     memory_reuse.decide_reuse(store, lab.order, lab.b, "pi", "allow", "Checked the firmware notes.")
     procedure, = investigations.resolve(store, "Reviewer", req)["resources"]
     assert (procedure["id"], procedure["origin_project"], procedure["reused"]) == (lab.order, lab.a, True)
+
+
+def _resolve(store, project, objective, **choices):
+    return investigations.resolve(store, "Reviewer", dict(project_id=project, objective=objective,
+                                                          request_id=str(uuid4()), choices=choices))
+
+
+def test_own_project_match_is_still_picked(store, lab):
+    own = _release_procedure(store, lab.b, "Optical handling")
+    procedure, = _resolve(store, lab.b, "Optical handling")["resources"]
+    assert (procedure["id"], procedure["reused"]) == (own, True) and "origin_project" not in procedure
+
+
+def test_release_without_basis_needs_decision(store, lab):
+    archive = investigations.register(store, "Archive study", lab_id=LAB)["id"]
+    order = _release_procedure(store, archive, "Lamp check")
+    assert memory_reuse.warnings_for(store, order) == [{
+        "code": "no_release_basis",
+        "detail": "Released before lab memory recorded which instruments and calibration it relied on."}]
+    assert _codes(memory_reuse.warnings_for(store, "WO-404")) == ["no_release_basis"]
+    candidate, = [c for c in memory_reuse.cross_project_candidates(store, lab.b) if c["id"] == order]
+    assert (candidate["origin_project"], candidate["reuse"]) == (archive, "needs_decision")
+
+
+def test_question_names_origin_project_and_warnings(store, lab):
+    rinse = _release_procedure(store, lab.a, "Cuvette rinse")
+    dry = _release_procedure(store, lab.a, "Cuvette drying")
+    _change_firmware(store, lab.data)
+    question = _resolve(store, lab.b, "Cuvette procedure")
+    assert question["field"] == "procedure"
+    labels = {option["id"]: option["title"] for option in question["options"]}
+    assert labels[rinse] == f"Cuvette rinse · {rinse} · from Vitamin study · 1 warning: instrument_changed"
+    assert labels[dry] == f"Cuvette drying · {dry} · from Vitamin study · 1 warning: instrument_changed"
+    assert not store.connection.execute("SELECT 1 FROM memory_reuse_requests").fetchone()
