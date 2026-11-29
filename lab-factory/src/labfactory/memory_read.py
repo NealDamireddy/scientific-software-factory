@@ -1,0 +1,114 @@
+"""Read-only views over a lab's memory graph: overview, node detail, outcomes and the steward queue."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from .memory import PROMOTABLE, current_calibration, get_node, is_shared_lab, node_id, stewards
+from .store import NotFound, Store
+
+_STATUS = "COALESCE((SELECT decision FROM memory_reviews WHERE node_id=n.id ORDER BY id DESC LIMIT 1), 'observed')"
+_NEWEST = "ORDER BY n.created_at DESC, n.rowid DESC"
+
+
+def _nodes(db: sqlite3.Connection, sql: str, params: tuple = ()) -> list[dict]:
+    return [get_node(db, row[0]) for row in db.execute(sql, params)]
+
+
+def _linked_runs(db: sqlite3.Connection, node: str, edge: str) -> list[sqlite3.Row]:
+    return db.execute("SELECT n.id, n.body FROM memory_nodes n JOIN memory_edges e ON e.src=n.id AND e.kind=? "
+                      f"WHERE e.dst=? AND n.kind='run' {_NEWEST}", (edge, node)).fetchall()
+
+
+def outcomes(db: sqlite3.Connection, node: dict) -> dict:
+    edge = {"instrument": "uses_instrument", "protocol": "ran", "application": "ran"}.get(node["kind"])
+    runs = _linked_runs(db, node["id"], edge) if edge else []
+    estimated = sum(json.loads(r["body"]).get("outcome") == "estimated" for r in runs)
+    failures = _nodes(db, "SELECT n.id FROM memory_nodes n JOIN memory_edges e ON e.src=n.id AND e.kind='about' "
+                          f"WHERE e.dst=? AND n.kind='note' AND json_extract(n.body, '$.note_type')='failure' {_NEWEST}",
+                      (node["id"],))
+    return {"runs": len(runs), "estimated": estimated, "withheld": len(runs) - estimated,
+            "recent": [get_node(db, r["id"]) for r in runs[:5]], "failures": failures}
+
+
+def _notes(db: sqlite3.Connection, instrument: str, state: str) -> int:
+    return db.execute("SELECT COUNT(*) FROM memory_nodes n JOIN memory_edges e ON e.src=n.id AND e.kind='about' "
+                      f"WHERE e.dst=? AND n.kind='note' AND {_STATUS}=?", (instrument, state)).fetchone()[0]
+
+
+def overview(store: Store, lab_id: str) -> dict:
+    lab, _ = store.get_lab(lab_id)
+    with store.read_transaction() as db:
+        counts: dict[str, dict[str, int]] = {}
+        for row in db.execute(f"SELECT n.kind, {_STATUS} AS state, COUNT(*) AS c FROM memory_nodes n "
+                              "WHERE n.lab_id=? GROUP BY n.kind, state", (lab_id,)):
+            counts.setdefault(row["kind"], {})[row["state"]] = row["c"]
+        instruments = []
+        for instrument in lab.instruments:
+            candidate = node_id(lab_id, "instrument", "lab", instrument.id)
+            exists = db.execute("SELECT 1 FROM memory_nodes WHERE id=?", (candidate,)).fetchone() is not None
+            runs = _linked_runs(db, candidate, "uses_instrument") if exists else []
+            estimated = sum(json.loads(r["body"]).get("outcome") == "estimated" for r in runs)
+            instruments.append({
+                "id": instrument.id, "name": instrument.name, "model": instrument.model,
+                "node_id": candidate if exists else None,
+                "current_calibration": current_calibration(db, lab_id, instrument.id),
+                "runs": len(runs), "estimated": estimated, "withheld": len(runs) - estimated,
+                "verified_notes": _notes(db, candidate, "verified") if exists else 0,
+                "observed_notes": _notes(db, candidate, "observed") if exists else 0})
+        conventions = _nodes(db, f"SELECT n.id FROM memory_nodes n WHERE n.lab_id=? AND n.kind='convention' "
+                                 f"AND {_STATUS}='verified' ORDER BY n.created_at, n.rowid", (lab_id,))
+        return {"lab_id": lab_id, "lab_name": lab.name, "shared": is_shared_lab(store, lab_id),
+                "stewards": stewards(db, lab_id), "counts": counts, "instruments": instruments,
+                "conventions": conventions}
+
+
+_WALK = """
+WITH RECURSIVE walk(node, via, kind, direction, depth) AS (
+    SELECT ?, NULL, NULL, NULL, 0
+    UNION ALL
+    SELECT CASE WHEN e.src=w.node THEN e.dst ELSE e.src END, w.node, e.kind,
+           CASE WHEN e.src=w.node THEN 'out' ELSE 'in' END, w.depth + 1
+    FROM walk w JOIN memory_edges e ON e.src=w.node OR e.dst=w.node WHERE w.depth < ?
+)
+SELECT node, via, kind, direction, MIN(depth) AS depth FROM walk WHERE depth > 0 AND node != ?
+GROUP BY node ORDER BY depth, kind, direction, node
+"""
+
+
+def node_detail(store: Store, node: str, depth: int = 1) -> dict:
+    depth = max(1, min(3, int(depth)))
+    with store.read_transaction() as db:
+        root = get_node(db, node)
+        edges = []
+        for row in db.execute(_WALK, (node, depth, node)).fetchall():
+            edges.append({"kind": row["kind"], "direction": row["direction"], "node": get_node(db, row["node"]),
+                          "via": row["via"], "depth": row["depth"]})
+        result = {"node": root, "edges": edges}
+        if root["kind"] in ("instrument", "protocol", "application"):
+            result["outcomes"] = outcomes(db, root)
+        return result
+
+
+def queue(store: Store, lab_id: str) -> dict:
+    from . import memory_reuse
+    store.get_lab(lab_id)
+    marks = ",".join("?" * len(PROMOTABLE))
+    with store.read_transaction() as db:
+        observed = _nodes(db, f"SELECT n.id FROM memory_nodes n WHERE n.lab_id=? AND n.kind IN ({marks}) "
+                              f"AND {_STATUS}='observed' {_NEWEST}", (lab_id, *PROMOTABLE))
+        reuse = []
+        for row in db.execute("SELECT resource_id, target_project, requested_by FROM memory_reuse_requests "
+                              "ORDER BY at, rowid").fetchall():
+            try:
+                project_lab = store.get_experiment(row["target_project"])[0].lab_id
+            except NotFound:
+                continue
+            if project_lab != lab_id:
+                continue
+            warnings = memory_reuse.warnings_for(store, row["resource_id"])
+            if memory_reuse.reuse_state(db, row["resource_id"], row["target_project"], warnings) == "needs_decision":
+                reuse.append({"resource_id": row["resource_id"], "target_project": row["target_project"],
+                              "requested_by": row["requested_by"], "warnings": warnings})
+        return {"observed": observed, "reuse": reuse}
