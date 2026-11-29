@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 from starlette.testclient import TestClient
 
-from labfactory import reference_orders, references
+from labfactory import library, reference_orders, references
 from labfactory.agent import AgentTools
 from labfactory.blob_storage import _mutate
 from labfactory.context import ContextError
@@ -52,6 +52,40 @@ def test_pinned_references_survive_catalog_changes_and_are_citeable(tmp_path, mo
         assert not agent.submit_artifact(order_id, "Agent", artifact)["passed"]
         artifact["steps"][0]["citations"] = [manual["id"]]
         assert agent.submit_artifact(order_id, "Agent", artifact)["passed"]
+
+
+@pytest.mark.parametrize("draft", [False, True])
+def test_selected_shared_text_reaches_worker_and_stays_pinned(store, draft):
+    result = references.search("thermo-orion-star-a211", "Measure the pH of water")
+    selected, other = result["findings"][:2]
+    library.add(store, "Reviewer", "Edition available during selection.", source_id=selected["id"])
+    request = selection(result, selected)
+    sentence = "Calibration record marker for this specific shared edition."
+    entry = library.add(store, "Reviewer", sentence, source_id=selected["id"])
+    library.add(store, "Reviewer", "Lab-specific version.", source_id=selected["id"], lab_id="lab-a")
+    library.add(store, "Reviewer", "Unselected text.", source_id=other["id"])
+    order_id = reference_orders.create_order(store, "Reviewer", request, draft=draft)["id"]
+    library.add(store, "Reviewer", "Replacement edition.", source_id=selected["id"])
+
+    pin, = library.pinned(store, order_id)
+    assert pin["entry_id"] == entry["id"]
+    context = AgentTools(store).get_work_order_context(order_id, query="calibration record marker")
+    if draft:
+        assert any(p["document"] == entry["document_id"] and p["text"] == sentence for p in context["passages"])
+    else:
+        assert any(d["id"] == entry["document_id"] and d["text"] == sentence for d in context["experiment"]["documents"])
+
+
+@pytest.mark.parametrize("limit", ["MAX_PINNED", "MAX_PINNED_BYTES"])
+def test_selection_exceeding_library_limit_creates_no_partial_order(store, monkeypatch, limit):
+    result = references.search("thermo-orion-star-a211", "Measure the pH of water")
+    chosen = result["findings"][:2]
+    for source in chosen:
+        library.add(store, "Reviewer", "Shared text.", source_id=source["id"])
+    monkeypatch.setattr(library, limit, 1)
+    with pytest.raises(ContextError, match="Choose fewer sources"):
+        reference_orders.create_order(store, "Reviewer", selection(result, *chosen))
+    assert store.connection.execute("SELECT count(*) FROM work_orders").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("selector", ["all", "other-gravimetry"])

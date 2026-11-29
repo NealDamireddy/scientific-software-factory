@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 from starlette.testclient import TestClient
 
-from labfactory import briefing, first_draft, library, procedure_demo
+from labfactory import blob_storage, briefing, first_draft, library, procedure_demo
 from labfactory import procedure_drafts as drafts
 from labfactory.agent import AgentTools
 from labfactory.context import ContextError, experiment_from_dict, lab_from_dict
@@ -105,13 +105,58 @@ def test_capture_failure_does_not_fail_the_answer(store, asked, monkeypatch):
     assert WorkOrders(store).get(drafts.add_source(store, order_id, "Reviewer", "T", "Read the mass."))
 
 
-def test_unexpected_capture_failure_propagates(store, asked, monkeypatch):
+def test_storage_failure_during_capture_preserves_answer(store, asked, monkeypatch):
     order_id, _ = asked
     def broken(*args, **kwargs):
         raise sqlite3.OperationalError("x")
     monkeypatch.setattr(library, "append", broken)
-    with pytest.raises(sqlite3.OperationalError):
-        drafts.add_source(store, order_id, "Reviewer", "T", "Read the mass.")
+    new_id = drafts.add_source(store, order_id, "Reviewer", "T", "Read the mass.")
+    assert drafts.info(store, order_id)["next_order"] == new_id
+    assert rows(store) == [0, 0, 0]
+
+
+def test_rolled_back_answer_never_captures_on_a_later_commit(store, asked):
+    parent, _ = asked
+    with store.transaction():
+        with pytest.raises(ValueError, match="discard answer"):
+            with store.transaction():
+                drafts.add_source(store, parent, "Reviewer", "Worksheet", "Original passage.")
+                raise ValueError("discard answer")
+        successor = drafts.add_source(store, parent, "Reviewer", "Worksheet", "Correct passage.")
+    assert drafts.info(store, parent)["next_order"] == successor
+    assert rows(store) == [1, 1, 0]
+
+
+def test_full_blob_during_capture_preserves_answer_and_single_successor(
+    monkeypatch, uvvis_lab_dict, b12_experiment_dict,
+):
+    manual = "x" * (128 * 1024)
+
+    def seed(store):
+        order_id, lab_id = asking_order(store, uvvis_lab_dict, b12_experiment_dict)
+        library.add(store, "Ada", manual, source_id=CATALOG)
+        return order_id, lab_id
+
+    (parent, lab_id), snapshot = blob_storage._mutate(None, seed, True)
+    # The answer fits, but appending it to the shared manual needs a new 128 KiB copy.
+    monkeypatch.setattr(blob_storage, "MAX_BYTES", len(snapshot) + 32 * 1024)
+    answer = "Record the probe temperature."
+    new_id, saved = blob_storage._mutate(snapshot, lambda store: drafts.add_source(
+        store, parent, "Reviewer", "Probe worksheet", answer, source_id=CATALOG), True)
+
+    def verify(store):
+        assert drafts.info(store, parent)["next_order"] == new_id
+        successors = store.connection.execute(
+            "SELECT count(*) FROM procedure_drafts WHERE previous_order=?", (parent,)
+        ).fetchone()[0]
+        assert successors == 1
+        _, experiment = WorkOrders(store).pinned_context(new_id)
+        assert [doc.text for doc in experiment.documents] == [answer]
+        (entry,) = library.latest(store, lab_id)
+        assert entry["scope"] == library.SHARED and library.get(store, entry["id"])["text"] == manual
+        assert rows(store) == [1, 1, 0]
+
+    blob_storage._mutate(saved, verify, False)
 
 
 def test_demo_answers_are_not_captured(store):
@@ -150,7 +195,7 @@ def test_detail_suggested_sources(store):
                 {"id": "b", "title": "B", "locator": "p2", "kind": "manual"}]
     briefing.save(store, order_id, {"reference_library": {"findings": findings}})
     assert first_draft.detail(store, order_id)["suggested_sources"] == [
-        {"id": "b", "title": "B", "locator": "p2"}]
+        {"id": "a", "title": "A", "locator": "p1"}, {"id": "b", "title": "B", "locator": "p2"}]
 
 
 def portal_order(uvvis_lab_dict, b12_experiment_dict):
