@@ -16,7 +16,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import analysis_context, analysis_requests, first_draft, investigations, research_experiments, procedure_demo, procedure_drafts, source_drafter
+from . import analysis_context, analysis_requests, first_draft, investigations, research_experiments, procedure_demo, procedure_drafts, source_drafter, workers
 from . import b12_service, experiment_catalog, honey_service, library, reference_orders, references, tabular_service
 from .artifacts import render_artifact
 from .context import ContextError, experiment_from_dict, lab_from_dict, unique_fields
@@ -416,15 +416,7 @@ async def edit_experiment(request):
 async def investigate(request):
     actor = _reviewer(request)
     data = await _json_body(request)
-    result = await run_in_threadpool(run_store, lambda s: investigations.resolve(s, actor, data), write=True)
-    for item in result.get("resources", []):
-        if item["kind"] == "procedure" and not item["reused"] and item["status"] == "drafting":
-            pending = await run_in_threadpool(run_store, lambda s: first_draft.detail(s, item["id"]))
-            try:
-                await run_in_threadpool(source_drafter.complete, run_store, pending)
-            except source_drafter.DraftUnavailable as exc:
-                return _response({"error": str(exc), "order_id": item["id"]}, 503)
-    return _response(result)
+    return _response(await run_in_threadpool(run_store, lambda s: investigations.resolve(s, actor, data), write=True))
 
 
 async def procedures(request):
@@ -468,12 +460,35 @@ async def automatic_procedure(request):
             return first_draft.start(store, reviewer, data)
         return first_draft.answer(store, reviewer, order_id, data)
 
-    pending = await run_in_threadpool(run_store, write, write=True)
-    try:
-        result = await run_in_threadpool(source_drafter.complete, run_store, pending)
-    except source_drafter.DraftUnavailable as exc:
-        return _response({"error": str(exc), "order_id": pending["order"]["id"], "state": "drafting"}, 503)
+    result = await run_in_threadpool(run_store, write, write=True)
     return _response(result, 202 if result["state"] == "drafting" else 201)
+
+
+async def procedure_retry(request):
+    _reviewer(request)
+    if await _json_body(request):
+        raise HTTPException(400, "Retry a draft with an empty JSON object.")
+    order_id = request.path_params["id"]
+
+    def retry(store):
+        author = source_drafter.job_state(store, order_id)
+        if author is None:
+            raise NotFound("This draft has no author job.")
+        if author["state"] != "failed":
+            raise WorkOrderError("This draft has not failed.")
+        source_drafter.retry(store, order_id)
+        return first_draft.detail(store, order_id)
+
+    return _response(await run_in_threadpool(run_store, retry, write=True))
+
+
+async def connected_workers(request):
+    _reviewer(request)
+
+    def read(store):
+        return {"workers": workers.active(store), "connected": workers.any_active(store)}
+
+    return _response(await run_in_threadpool(run_store, read))
 
 
 async def honey_catalog(request):
@@ -721,6 +736,8 @@ reviewer_api = Starlette(routes=[
     Route("/api/procedure-drafts", automatic_procedure, methods=["GET", "POST"]),
     Route("/api/procedure-drafts/{id}", automatic_procedure, methods=["GET"]),
     Route("/api/procedure-drafts/{id}/answers", automatic_procedure, methods=["POST"]),
+    Route("/api/procedure-drafts/{id}/retry", procedure_retry, methods=["POST"]),
+    Route("/api/workers", connected_workers, methods=["GET"]),
     Route("/api/honey", honey_catalog), Route("/api/honey/orders", honey_create, methods=["POST"]),
     Route("/api/honey/orders/{id}", honey_order),
     Route("/api/honey/orders/{id}/run", honey_run, methods=["POST"]),
@@ -743,7 +760,7 @@ def research_access(api, origin):
 
     async def routed(scope, receive, send):
         path = scope.get("path", "")
-        if scope["type"] == "http" and (path in ("/api/experiments", "/api/research-projects", "/api/investigations") or any(
+        if scope["type"] == "http" and (path in ("/api/experiments", "/api/research-projects", "/api/investigations", "/api/workers") or any(
             path == base or path.startswith(base + "/") for base in ("/api/analysis/apps", "/api/procedure-drafts", "/api/research-experiments", "/api/library")
         )):
             await cors({**scope, "research_origin": origin}, receive, send)

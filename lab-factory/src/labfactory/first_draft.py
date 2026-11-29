@@ -88,6 +88,7 @@ def detail(store, order_id):
         "input_kind": input_kind,
         "documents": [{"id": d.id, "title": d.title, "kind": d.kind} for d in (*exp.documents, *lab.documents)],
         "order": asdict(order), "state": state, "question": question,
+        "author": source_drafter.job_state(store, order_id),
         "question_step": None if row["question_step"] is None else row["question_step"] + 1,
         "previous_order": linked["previous_order"], "next_order": linked["next_order"],
         "submission": asdict(submission) if submission else None,
