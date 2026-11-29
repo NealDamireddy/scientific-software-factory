@@ -48,6 +48,7 @@ import {
   builtinSkills,
   normalizeExtensions,
   buildAgentContext,
+  workerSkills,
 } from "./extension-model";
 import { LabOperations, labViews } from "./lab-operations";
 import ResearchWorkflows, { useRead } from "./research-workflows";
@@ -138,6 +139,16 @@ const pretty = (s: string) =>
     .replace(/^./, (x) => x.toUpperCase());
 const routeFor = (section: string, item: string) =>
   section + "/" + encodeURIComponent(item);
+const legacyPendingKey = "research.pending-investigation";
+type PendingRequest = { fingerprint: string; id: string; choices?: Record<string, string> };
+function readPendingRequest(key: string): PendingRequest | null {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(key) || "null");
+    return typeof value?.id === "string" && value.id && typeof value.fingerprint === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
 function decode(s: string) {
   try {
     return decodeURIComponent(s);
@@ -182,14 +193,14 @@ export default function Workspace() {
   const [section, encoded = "", experimentId] = route.split("/");
   const directory = useRead<{projects: Project[]; labs: {id:string; name:string}[]; experiments: ResearchExperimentSummary[]}>("research-projects");
   const session = useRead<{reviewer: string | null; access_mode?: string}>("session");
-  const [clarification, setClarification] = useState<Question | null>(null);
+  const [clarification, setClarification] = useState<(Question & {requestId: string}) | null>(null);
   const [sourcePicker, setSourcePicker] = useState<{ projectId: string; open: boolean }>();
   const [analysisSources, setAnalysisSources] = useState<AnalysisSources>();
   const [busy, setBusy] = useState(false);
   const inflight = useRef(false);
   const generation = useRef(0);
   const choices = useRef<Record<string, string>>({});
-  const pending = useRef({ fingerprint: "", id: "" });
+  const pending = useRef<PendingRequest>({ fingerprint: "", id: "" });
   const registered = directory.data?.projects || [];
   const projectOptions = [
     ...registered.map(p => ({ key: "lab:" + p.id, id: p.id, title: p.title })),
@@ -449,30 +460,42 @@ export default function Workspace() {
         (await researchRequest<Project>("research-projects", { title: selected.title })).id;
       if (version !== generation.current) return;
       const endpoint = saveQuestion ? "research-experiments" : "investigations";
-      const fingerprint = JSON.stringify([apiUrl(endpoint), projectId, addingWork ? experimentId : null, objective, sources]);
-      // Retain the idempotency key and clarification answers across a lost response or reload.
-      let previous = pending.current;
+      // Saving a question records it only; skills ride with requests that can create work.
+      const skills = saveQuestion ? [] : workerSkills(saved.extensions);
+      const fields = [apiUrl(endpoint), projectId, addingWork ? experimentId : null, objective, sources];
+      const legacyFingerprint = JSON.stringify(fields);
+      const currentFingerprint = JSON.stringify([...fields, skills]);
+      // A question retry goes through an investigation clarification first. Keep both pending IDs.
+      const storageKey = "research.pending." + endpoint;
+      const previous = [readPendingRequest(storageKey), readPendingRequest(legacyPendingKey), pending.current]
+        .find(record => record?.fingerprint === currentFingerprint || record?.fingerprint === legacyFingerprint);
+      // Older clients sent no skills. Replaying their UUID requires the original payload.
+      const retryingLegacy = previous?.fingerprint === legacyFingerprint;
+      const fingerprint = retryingLegacy ? legacyFingerprint : currentFingerprint;
+      const id = previous?.id || crypto.randomUUID();
+      choices.current = { ...previous?.choices, ...choices.current };
+      pending.current = { fingerprint, id, choices: choices.current };
       try {
-        const stored = JSON.parse(sessionStorage.getItem("research.pending-investigation") || "null");
-        if (stored?.fingerprint === fingerprint) {
-          previous = stored;
-          choices.current = { ...stored.choices, ...choices.current };
-        }
+        sessionStorage.setItem(storageKey, JSON.stringify(pending.current));
+        if (readPendingRequest(legacyPendingKey)?.id === id) sessionStorage.removeItem(legacyPendingKey);
       } catch {}
-      const id = previous.fingerprint === fingerprint ? previous.id : crypto.randomUUID();
-      pending.current = { fingerprint, id };
-      try { sessionStorage.setItem("research.pending-investigation", JSON.stringify({ fingerprint, id, choices: choices.current })); } catch {}
       const payload = saveQuestion ? {project_id: projectId, request_id: id, question:objective} : {
         project_id: projectId, request_id: id, objective, choices: choices.current,
         ...(addingWork ? {experiment_id:experimentId} : {start_experiment:true}),
         ...(sources ? {analysis_sources:sources} : {}),
+        ...(!retryingLegacy && skills.length ? { skills } : {}),
       };
       const result = await researchRequest<Question | {id:string; experiment_id?:string}>(endpoint, payload);
       if (generation.current !== version) return;
       if ("options" in result) {
-        setClarification(result);
+        setClarification({...result, requestId: id});
       } else {
-        try { sessionStorage.removeItem("research.pending-investigation"); } catch {}
+        try {
+          if (readPendingRequest(storageKey)?.id === id) sessionStorage.removeItem(storageKey);
+          const investigationKey = "research.pending.investigations";
+          if (saveQuestion && clarification && readPendingRequest(investigationKey)?.id === clarification.requestId)
+            sessionStorage.removeItem(investigationKey);
+        } catch {}
         pending.current = { fingerprint: "", id: "" };
         setAnalysisSources(undefined); setSourcePicker(undefined);
         setObjective("");

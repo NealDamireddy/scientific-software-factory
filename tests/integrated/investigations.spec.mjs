@@ -1,10 +1,44 @@
 import { expect, test } from "playwright/test";
+import { randomUUID } from "node:crypto";
 
 async function compose(page, objective, {followUp = false} = {}) {
   await page.getByRole("main").getByRole("button", {name: followUp ? "Add work" : "New experiment", exact: true}).click();
   await expect(page.getByRole("heading", {name: followUp ? "What would you like to do next?" : "What are you investigating?"})).toBeVisible();
   await page.getByLabel("Research objective").fill(objective);
   await page.getByRole("button", {name: followUp ? "Add to experiment" : "Start experiment", exact: true}).click();
+}
+
+for (const endpoint of ["research-experiments", "investigations"]) {
+  test(`retries a pre-briefing ${endpoint} request after a lost response`, async ({page, baseURL}) => {
+    const post = (path, data) => page.request.post("/api/" + path, {headers: {Origin: baseURL}, data});
+    const project = await post("research-projects", {title: "Retry " + endpoint});
+    await expect(project).toBeOK();
+    const {id: projectId} = await project.json();
+    const id = randomUUID();
+    const objective = "Archive alignment";
+    const saveQuestion = endpoint === "research-experiments";
+    const choices = saveQuestion ? {} : {kind: "app"};
+    const original = saveQuestion ? {project_id: projectId, request_id: id, question: objective} :
+      {project_id: projectId, request_id: id, objective, choices, start_experiment: true};
+    await expect(await post(endpoint, original)).toBeOK();
+
+    await page.goto("/#home/" + encodeURIComponent("lab:" + projectId));
+    await page.getByLabel("Research objective").fill(objective);
+    await page.evaluate(({endpoint, projectId, objective, id, choices}) => {
+      const fingerprint = JSON.stringify(["/api/" + endpoint, projectId, null, objective, null]);
+      sessionStorage.setItem("research.pending-investigation", JSON.stringify({fingerprint, id, choices}));
+    }, {endpoint, projectId, objective, id, choices});
+    await page.reload();
+    await expect(page.getByLabel("Research objective")).toHaveValue(objective);
+    const retry = page.waitForRequest(req => req.url().endsWith("/api/" + endpoint) && req.method() === "POST");
+    await page.getByRole("button", {name: "Start experiment", exact: true}).click();
+    if (saveQuestion) await page.getByRole("button", {name: "Save experiment question"}).click();
+    expect((await retry).postDataJSON()).toEqual(original);
+    await expect(page).toHaveURL(new RegExp("/" + id + "$"));
+    const inventory = await page.request.get("/api/research-projects?project=" + encodeURIComponent(projectId));
+    expect((await inventory.json()).experiments.map(e => e.id)).toEqual([id]);
+    expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith("research.pending")))).toEqual([]);
+  });
 }
 
 test("a project preserves its hypothesis, experiments, findings and follow-up work", async ({page}) => {
