@@ -1,4 +1,4 @@
-"""Authenticated, stateless Streamable HTTP transport for the four agent operations."""
+"""Authenticated, stateless Streamable HTTP transport for the agent operations."""
 
 import json
 import logging
@@ -123,6 +123,34 @@ def _agent_server(run_store, agent_name: str, security: TransportSecuritySetting
         if error := _artifact_limit_error(artifact):
             return {"error": error}
         return await stored(lambda agent: agent.submit_artifact(work_order_id, worker, artifact, claim_id), write=True)
+
+    def draft_denied(worker):
+        return {"error": "worker must match the authenticated agent name"} if worker != agent_name else None
+
+    @server.tool()
+    async def claim_procedure_draft(worker: str) -> dict:
+        """Lease the oldest queued procedure draft under your authenticated name, or return no job."""
+        return draft_denied(worker) or await stored(lambda agent: agent.claim_procedure_draft(worker), write=True)
+
+    @server.tool()
+    async def submit_procedure_draft(worker: str, work_order_id: str, token: str, outcome: dict) -> dict:
+        """Submit the authored outcome for a leased draft; the host verifies it before recording it."""
+        if denied := draft_denied(worker):
+            return denied
+        try:
+            size = len(json.dumps(outcome, allow_nan=False).encode())
+        except (ValueError, RecursionError):
+            return {"error": "outcome must contain valid JSON"}
+        if size > 512 * 1024:
+            return {"error": "outcome can contain at most 512 KiB of JSON"}
+        return await stored(lambda agent: agent.submit_procedure_draft(worker, work_order_id, token, outcome),
+                            write=True)
+
+    @server.tool()
+    async def fail_procedure_draft(worker: str, work_order_id: str, token: str, error: str) -> dict:
+        """Release a leased draft and count one failed attempt."""
+        return draft_denied(worker) or await stored(
+            lambda agent: agent.fail_procedure_draft(worker, work_order_id, token, error), write=True)
 
     reference_resources.register(server)
     return server

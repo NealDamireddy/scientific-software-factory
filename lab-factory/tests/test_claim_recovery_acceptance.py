@@ -246,6 +246,7 @@ def test_recovery_stays_outside_worker_mcp(db):
                 tools = await session.list_tools()
                 assert {tool.name for tool in tools.tools} == {
                     "list_work_orders", "get_work_order_context", "claim_work_order", "submit_artifact",
+                    "claim_procedure_draft", "submit_procedure_draft", "fail_procedure_draft",
                 }
                 denied = await session.call_tool("requeue_work_order", {
                     "work_order_id": ORDER, "claim_id": 1, "by": REVIEWER, "reason": REASON,

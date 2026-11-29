@@ -314,8 +314,10 @@ def commit(store, work_order_id, token, outcome):
     from .first_draft import detail
     if not _held(store, work_order_id, token):
         raise WorkOrderError("This draft is no longer held by this worker.")
-    candidate, plan, corrections = (outcome.get(k) for k in ("candidate", "plan", "corrections"))
-    if not isinstance(candidate, dict) or not isinstance(plan, list) or not isinstance(corrections, list):
+    candidate, plan, corrections, kind = (outcome.get(k) if isinstance(outcome, dict) else None
+                                          for k in ("candidate", "plan", "corrections", "input_kind"))
+    if (not isinstance(candidate, dict) or not isinstance(plan, list) or not isinstance(corrections, list)
+            or not isinstance(kind, (str, type(None)))):
         raise WorkOrderError("The draft failed verification: the outcome is malformed.")
     lab, exp, context = _context(store, work_order_id)
     problems = _problems(candidate, lab, exp, context)
@@ -323,6 +325,10 @@ def commit(store, work_order_id, token, outcome):
         raise WorkOrderError("The draft failed verification: " + "; ".join(problems))
     report = outcome.get("paper_report")
     with store.transaction():
+        # Clearing the lease first means only one holder of this token can write.
+        if store.connection.execute("UPDATE procedure_author_jobs SET token=NULL, expires=NULL "
+                                    "WHERE work_order_id=? AND token=?", (work_order_id, token)).rowcount != 1:
+            raise WorkOrderError("This draft is no longer held by this worker.")
         store.connection.execute(
             """INSERT OR REPLACE INTO procedure_decision_evidence
                (work_order_id,plan,input_kind,artifact_digest,review) VALUES (?,?,?,?,?)""",
@@ -333,8 +339,6 @@ def commit(store, work_order_id, token, outcome):
                                      (work_order_id, canonical_digest(candidate), json.dumps(report),
                                       json.dumps(corrections)))
         WorkOrders(store).submit(work_order_id, WORKER, candidate)
-        store.connection.execute("UPDATE procedure_author_jobs SET token=NULL,expires=NULL WHERE work_order_id=?",
-                                 (work_order_id,))
         store.connection.execute("DELETE FROM procedure_author_failures WHERE work_order_id=?", (work_order_id,))
     return detail(store, work_order_id)
 
@@ -343,12 +347,12 @@ def fail(store, work_order_id, token, error):
     """Release the lease and count one failed attempt; a stale token changes nothing."""
     if _held(store, work_order_id, token):
         with store.transaction():
-            store.connection.execute("UPDATE procedure_author_jobs SET token=NULL, expires=NULL WHERE work_order_id=?",
-                                     (work_order_id,))
-            store.connection.execute(
-                """INSERT INTO procedure_author_failures(work_order_id,attempts,error) VALUES (?,1,?)
-                   ON CONFLICT(work_order_id) DO UPDATE SET attempts=attempts+1, error=excluded.error,
-                   updated_at=CURRENT_TIMESTAMP""", (work_order_id, str(error)[:500]))
+            if store.connection.execute("UPDATE procedure_author_jobs SET token=NULL, expires=NULL "
+                                        "WHERE work_order_id=? AND token=?", (work_order_id, token)).rowcount == 1:
+                store.connection.execute(
+                    """INSERT INTO procedure_author_failures(work_order_id,attempts,error) VALUES (?,1,?)
+                       ON CONFLICT(work_order_id) DO UPDATE SET attempts=attempts+1, error=excluded.error,
+                       updated_at=CURRENT_TIMESTAMP""", (work_order_id, str(error)[:500]))
     return job_state(store, work_order_id)
 
 
