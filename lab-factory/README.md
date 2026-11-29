@@ -123,6 +123,82 @@ uv run --locked labfactory --db "$db" wo requeue WO-1 --claim 2 --by "Local revi
 
 The order reopens with its original pins, submissions and audit history. A stale claim number leaves the current claim intact. Private deployments record the signed-in reviewer. The public demo records its shared reviewer identity.
 
+## Lab memory
+
+Each lab keeps a memory that every project in the lab shares. It records instruments, calibrations, released procedures and apps, run outcomes, reviewer corrections, bench notes, maintenance and conventions. Rejection reasons, approved releases and run receipts are captured automatically. You add the rest by hand. A procedure released in one project can be offered to another project in the same lab, with a warning if an instrument, a maintenance record or the current calibration has changed since its release.
+
+Shared workspaces, meaning the default "Research workspace" and the built-in demo labs, keep memory per project. Cross-project reuse works only in a registered lab.
+
+### Observed and verified
+
+Everything the system learns on its own, and everything you add, starts as *observed*. Observed items are labeled "Not verified by a lab steward" and never enter drafting context or checks. A lab steward (normally the PI) can promote an observed note, correction or convention to *verified*, which makes it a citable lab document, or dismiss it with a reason. Only a steward verifies.
+
+The first steward of a lab can be added by anyone. After that, only a steward adds stewards. On the public hosted portal, steward names are accountability, not security.
+
+### Try it locally
+
+These commands use a fresh database and need no extra install.
+
+```sh
+mdb="$(mktemp -d)/memory.db"
+uv run --locked labfactory --db "$mdb" memory demo
+uv run --locked labfactory --db "$mdb" memory overview memory-demo-lab
+uv run --locked labfactory --db "$mdb" memory queue memory-demo-lab
+```
+
+`memory demo` creates `memory-demo-lab` with a steward, one instrument, a released procedure and a maintenance event. `overview` shows what the lab knows per instrument. `queue` lists observed items waiting for a steward.
+
+Other commands take a lab ID and `--by` with the person's name.
+
+```sh
+uv run --locked labfactory --db "$mdb" memory steward memory-demo-lab "Second PI" --by "Demo PI"
+uv run --locked labfactory --db "$mdb" memory note memory-demo-lab --text "Blank the cuvette twice." --type deviation --by "A. Student"
+uv run --locked labfactory --db "$mdb" memory maintenance memory-demo-lab uvvis-1 --text "Cleaned the sample holder." --by "A. Student"
+uv run --locked labfactory --db "$mdb" memory calibration memory-demo-lab uvvis-1 --file calibration.json --by "A. Student"
+uv run --locked labfactory --db "$mdb" memory promote NODE_ID --by "Demo PI"
+uv run --locked labfactory --db "$mdb" memory dismiss NODE_ID --reason "Duplicate" --by "Demo PI"
+```
+
+`calibration.json` holds `performed_at`, `performed_by` and a `curve` object, with optional `valid_range` (`min`, `max`, `unit`) and `standard` (`name`, `lot`, `expires`). A steward's `promote` also makes a verified calibration the instrument's current one. Use `memory node NODE_ID` to see a record and its links, `memory convention` for lab conventions, `memory retire` to retire verified memory, `memory reuse RESOURCE PROJECT allow|deny` to record a reuse decision, and `memory backfill` to build memory from orders that existed before the feature. Run `labfactory memory COMMAND --help` for options.
+
+### Import instrument files
+
+Importers use open-source readers and are optional. Install them with uv:
+
+```sh
+uv sync --locked --extra importers
+```
+
+This only works through uv. The project overrides allotropy's `jsonschema` pin, so `pip install 'labfactory[importers]'` will not resolve. Without the extra, importer calls answer with a clear "not installed" error and everything else works.
+
+```sh
+uv run --locked labfactory --db "$mdb" memory import memory-demo-lab export.xlsx --vendor THERMO_FISHER_VISIONLITE --instrument uvvis-1 --by "A. Student"
+```
+
+| File | How to import |
+| --- | --- |
+| Text or Excel exports, such as `THERMO_FISHER_VISIONLITE`, `THERMO_FISHER_GENESYS30` or `AGILENT_OPENLAB_CDS` | Pass the allotropy vendor name with `--vendor` |
+| Agilent `.D` or Waters `.raw` directories | Zip the one directory and import the `.zip`, with no `--vendor` |
+
+An imported file becomes an observed run holding the metadata the file states. It links to an instrument when you pass `--instrument` or when the model matches exactly one lab instrument.
+
+Credits: [allotropy](https://github.com/Benchling-Open-Source/allotropy) (MIT) reads the text and Excel exports. [rainbow-api](https://github.com/evanyeyeye/rainbow) (LGPL-3.0, used unmodified) reads `.D` and `.raw` directories.
+
+### API and agent access
+
+The reviewer API serves memory under `/api/memory`. Writes record the signed-in reviewer as the actor.
+
+| Route | Use |
+| --- | --- |
+| `GET /api/memory/labs/{lab_id}` | Overview |
+| `GET /api/memory/labs/{lab_id}/queue` | Steward queue |
+| `POST /api/memory/labs/{lab_id}/{entry}` | Add `notes`, `conventions`, `maintenance`, `calibrations`, `stewards` or `imports` |
+| `GET /api/memory/nodes/{id}` | One node and its links (`?depth=`) |
+| `POST /api/memory/nodes/{id}/{action}` | `promote`, `dismiss` or `retire` |
+| `POST /api/memory/reuse` | Record a reuse decision (`resource_id`, `project_id`, `decision`, `note`) |
+
+Agents get the read-only MCP tool `get_lab_memory(lab_id, node_id, kind)` on the local and hosted servers. Observed items come back with `verified: false`.
+
 ## Web UI
 
 The combined reviewer portal runs at `/` and links to the EVOLVE evidence demos at `/evolve/`. The standalone researcher interface in `web/` provides sample projects, procedure and run-plan review, and browser-side analysis and simulation. To launch its sample mode or develop against its live API contract, see the [researcher web UI guide](web/README.md).

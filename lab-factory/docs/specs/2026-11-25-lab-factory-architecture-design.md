@@ -48,6 +48,8 @@ Undergrads (the main people running experiments), postdocs and PIs.
 
 ## Architecture
 
+Per-lab memory that carries across projects is specified in [the lab memory graph design](2026-11-29-lab-memory-graph-design.md).
+
 ```
         Shared library (later, read-only for labs)
                          │ pull
