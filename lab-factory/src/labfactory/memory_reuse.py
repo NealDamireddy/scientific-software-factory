@@ -9,6 +9,7 @@ import sqlite3
 from . import experiment_catalog
 from .context import ContextError, canonical_digest, to_dict
 from .memory import LabMemoryError, current_calibration, get_node, is_shared_lab, node_id, require_steward, status
+from .memory_capture import resource_node
 from .store import NotFound, Store
 
 _CITED = re.compile(r"memory:(mem-[0-9a-f]{24})")
@@ -102,9 +103,10 @@ def decide_reuse(store: Store, resource_id: str, target_project: str, actor: str
         raise ContextError("a note is required")
     with store.transaction() as db:
         root, _ = research_experiments.check_project(store, target_project)
-        resource = _resource(db, resource_id) if isinstance(resource_id, str) else None
-        if resource is None:
-            raise NotFound(f"unknown reusable resource {resource_id}")
+        if not isinstance(resource_id, str):
+            raise ContextError("resource_id must be a work order or analysis request id")
+        # Work released before lab memory has no node yet; create it from the resource's project.
+        resource = get_node(db, resource_node(store, resource_id))
         if is_shared_lab(store, root.lab_id):
             raise LabMemoryError("Projects in a shared lab do not reuse work across projects.")
         if resource["lab_id"] != root.lab_id:

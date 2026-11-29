@@ -7,6 +7,7 @@ import pytest
 
 from labfactory import investigations, memory, memory_reuse
 from labfactory.context import ContextError, Document, lab_from_dict
+from labfactory.store import NotFound
 from labfactory.workorders import WorkOrders
 
 LAB = "emory-biophys"
@@ -189,3 +190,24 @@ def test_question_names_origin_project_and_warnings(store, lab):
     assert labels[rinse] == f"Cuvette rinse · {rinse} · from Vitamin study · 1 warning: instrument_changed"
     assert labels[dry] == f"Cuvette drying · {dry} · from Vitamin study · 1 warning: instrument_changed"
     assert not store.connection.execute("SELECT 1 FROM memory_reuse_requests").fetchone()
+
+
+def test_steward_can_decide_on_release_without_memory_node(store, lab):
+    db = store.connection
+    node = memory.node_id(LAB, "protocol", "work_order", lab.order)
+    with store.transaction():
+        db.execute("DELETE FROM memory_release_basis WHERE resource_id=?", (lab.order,))
+        db.execute("DELETE FROM memory_edges WHERE src=? OR dst=?", (node, node))
+        db.execute("DELETE FROM memory_nodes WHERE id=?", (node,))
+    req = dict(project_id=lab.b, objective="Optical handling", request_id=str(uuid4()), choices={})
+    waiting, = investigations.resolve(store, "Reviewer", req)["needs_decision"]
+    assert _codes(waiting["warnings"]) == ["no_release_basis"]
+    with pytest.raises(memory.NotSteward):
+        memory_reuse.decide_reuse(store, lab.order, lab.b, "student", "allow", "Looks fine.")
+    assert not db.execute("SELECT 1 FROM memory_nodes WHERE id=?", (node,)).fetchone()
+    with pytest.raises(NotFound):
+        memory_reuse.decide_reuse(store, "WO-404", lab.b, "pi", "allow", "Unknown order.")
+    decided = memory_reuse.decide_reuse(store, lab.order, lab.b, "pi", "allow", "Checked the archived release.")
+    assert decided["reuse"] == "allowed" and memory.get_node(db, node)["project_id"] == lab.a
+    procedure, = investigations.resolve(store, "Reviewer", req)["resources"]
+    assert (procedure["id"], procedure["origin_project"]) == (lab.order, lab.a)
