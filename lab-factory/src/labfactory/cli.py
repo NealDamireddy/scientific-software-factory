@@ -84,6 +84,7 @@ def _memory_parser(groups) -> None:
     command("steward", "lab", "person", by=True)
     reuse = command("reuse", "resource", "project", note=dict(required=True), by=True)
     reuse.add_argument("decision", choices=("allow", "deny"))
+    command("import", "lab", "file", vendor=dict(), instrument=dict(), by=True)
     command("backfill")
     command("demo")
 
@@ -114,9 +115,29 @@ def _memory(args, store: Store) -> dict:
         return memory.add_steward(store, args.lab, args.person, args.by)
     if c == "reuse":
         return memory_reuse.decide_reuse(store, args.resource, args.project, args.by, args.decision, args.note)
+    if c == "import":
+        from . import memory_import
+        path = Path(args.file)
+        if path.is_dir():
+            filename, data = path.resolve().name + ".zip", _zip_directory(path)
+        else:
+            filename, data = path.name, path.read_bytes()
+        return memory_import.import_file(store, args.lab, args.by, filename, data, args.vendor, args.instrument)
     if c == "backfill":
         return memory_capture.backfill(store)
     return memory_reuse.seed_demo(store)
+
+
+def _zip_directory(path: Path) -> bytes:
+    import io
+    import zipfile
+    out = io.BytesIO()
+    root = path.resolve()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for item in sorted(root.rglob("*")):
+            if item.is_file() and not item.is_symlink():
+                archive.write(item, f"{root.name}/{item.relative_to(root).as_posix()}")
+    return out.getvalue()
 
 
 def _one_line(text: str) -> str:

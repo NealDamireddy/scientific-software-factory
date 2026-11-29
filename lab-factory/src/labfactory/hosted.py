@@ -2,6 +2,7 @@
 
 from dataclasses import asdict
 from functools import partial
+import base64
 import json
 import os
 from pathlib import Path
@@ -635,6 +636,7 @@ _MEMORY_ENTRIES = {
     "maintenance": ({"instrument_id", "text"}, {"event", "occurred_at"}),
     "calibrations": ({"instrument_id", "calibration"}, set()),
     "stewards": ({"person"}, set()),
+    "imports": ({"filename", "content_base64"}, {"vendor", "instrument_id"}),
 }
 _MEMORY_ACTIONS = {"promote": (set(), {"note"}), "dismiss": ({"reason"}, set()), "retire": ({"reason"}, set())}
 
@@ -659,7 +661,8 @@ async def memory_entry(request):
     lab_id, entry = request.path_params["lab_id"], request.path_params["entry"]
     if entry not in _MEMORY_ENTRIES:
         raise HTTPException(404, "Unknown memory entry.")
-    d = _memory_body(await _json_body(request), *_MEMORY_ENTRIES[entry])
+    d = _memory_body(await _json_body(request, 6 * 1024 * 1024 if entry == "imports" else BODY_LIMIT),
+                     *_MEMORY_ENTRIES[entry])
     from . import memory
 
     def add(store):
@@ -675,6 +678,14 @@ async def memory_entry(request):
                                           d.get("event", "maintenance"), d.get("occurred_at"))
         if entry == "calibrations":
             return memory.add_calibration(store, lab_id, d["instrument_id"], actor, d["calibration"])
+        if entry == "imports":
+            from . import memory_import
+            try:
+                content = base64.b64decode(d["content_base64"], validate=True)
+            except (TypeError, ValueError):
+                raise ContextError("content_base64 must be base64 text") from None
+            return memory_import.import_file(store, lab_id, actor, d["filename"], content,
+                                             d.get("vendor"), d.get("instrument_id"))
         if not isinstance(d["person"], str):
             raise ContextError("person must be text")
         return memory.add_steward(store, lab_id, d["person"], actor)
