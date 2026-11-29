@@ -95,6 +95,19 @@ def summaries(db, project=None):
 def project_records(store, project, assets):
     db = store.connection
     catalog = {item["id"]: item for item in assets}
+
+    def current(item):
+        # A revised procedure draft is attached through the newest order in its chain.
+        earlier = []
+        while item.get("next_order") in catalog:
+            earlier.append(item["id"])
+            item = catalog[item["next_order"]]
+        return dict(item, previous_orders=earlier) if earlier else item
+
+    def add(record, item):
+        item = current(item)
+        record["resources"].setdefault(item["id"], item)
+
     records = {r["id"]: dict(r, requests=[], resources={}) for r in summaries(db, project)}
     requests = []
     for row in db.execute("""SELECT l.experiment_id,i.result FROM research_investigations i
@@ -105,12 +118,12 @@ def project_records(store, project, assets):
         record["requests"].append(result)
         requests.append(result)
         for item in result["resources"]:
-            record["resources"].setdefault(item["id"], catalog.get(item["id"], item))
+            add(record, catalog.get(item["id"], item))
     for row in db.execute("""SELECT r.* FROM research_experiment_resources r JOIN research_experiments e
             ON e.id=r.experiment_id WHERE e.project_id=? ORDER BY r.rowid""", (project,)):
         item = catalog.get(row["resource_id"])
         if item:
-            records[row["experiment_id"]]["resources"][item["id"]] = item
+            add(records[row["experiment_id"]], item)
     for record in records.values():
         record["resources"] = list(record["resources"].values())
     return list(records.values()), requests

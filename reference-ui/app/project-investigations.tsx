@@ -10,6 +10,8 @@ export type Project = { id: string; title: string; lab_id?: string; lab_name?: s
 export type Resource = {
   id: string; title: string; kind: "app" | "procedure" | "data"; status?: string;
   path?: string; automatic?: boolean; tabular?: boolean; reused?: boolean; submission?: number;
+  // Earlier orders in a revised procedure's draft chain; the request history still names the first one.
+  previous_orders?: string[];
   briefing?: {
     skills: {id: string; name: string; version: string}[];
     references: {id: string; kind: string; title: string; url: string; locator: string}[];
@@ -242,6 +244,8 @@ function ExperimentRecord({experiment, inventory, open, onAddWork, save}: {
   const uploadQuery = new URLSearchParams({project: experiment.project_id, experiment: experiment.id});
   // The project listing carries current records only; the agent briefing lives on the request that created the work.
   const briefings = new Map(experiment.requests.flatMap(r => r.resources).filter(r => r.briefing).map(r => [r.id, r.briefing]));
+  const ids = (item: Resource) => [item.id, ...(item.previous_orders ?? [])];
+  const briefing = (item: Resource) => ids(item).map(id => briefings.get(id)).find(Boolean);
   return <>
     <header className="ws-pagehead project-experiment-head">
       <div><div className="ws-eyebrow">Experiment</div><h1>{experiment.title}</h1></div>
@@ -256,11 +260,11 @@ function ExperimentRecord({experiment, inventory, open, onAddWork, save}: {
     <section className="project-record-section">
       <div className="ws-sectionhead"><h2>Attached work</h2><a className="ws-button" href={"#analysis/new?" + uploadQuery}><Upload size={16} aria-hidden/>Upload readings</a></div>
       <div className="project-attached-work">{experiment.resources.map(item => <ResourceItem key={item.id}
-        item={briefings.has(item.id) ? {...item, briefing: briefings.get(item.id)} : item}
+        item={briefing(item) ? {...item, briefing: briefing(item)} : item}
         projectId={experiment.project_id} experimentId={experiment.id} open={open}
         objective={experiment.question}
         usedIn={inventory.experiments.filter(e => e.id !== experiment.id && e.resources.some(r => r.id === item.id))}
-        showByDefault={defaultWork?.some(r => r.id === item.id)}/>)}</div>
+        showByDefault={defaultWork?.some(r => ids(item).includes(r.id))}/>)}</div>
       {experiment.resources.length === 0 && <p className="project-note empty">No data, procedures or apps attached yet.</p>}
       <AttachFromProject items={inventory.resources.filter(r => !experiment.resources.some(item => item.id === r.id))} save={save}/>
     </section>

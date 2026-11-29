@@ -450,9 +450,9 @@ def test_attached_procedure_survives_a_revision(store):
     revision = procedure_drafts.add_source(store, first.id, "Reviewer", "Worksheet", "Check the archived entries.")
     view = investigations.inventory(store, project)
     assert [r["id"] for r in view["resources"]] == [revision]
-    original, = view["experiments"][0]["resources"]
-    assert original["id"] == first.id and original["next_order"] == revision
-    assert original["status"] == "superseded"
+    attached, = view["experiments"][0]["resources"]
+    assert attached["id"] == revision and attached["previous_orders"] == [first.id]
+    assert attached["status"] == "open" and "next_order" not in attached
 
 
 def test_same_project_title_in_two_labs_keeps_legacy_identity(store):
@@ -484,3 +484,28 @@ def test_added_work_in_an_experiment_carries_the_briefing_and_reuse_does_not(sto
     record, = [e for e in investigations.inventory(store, project)["experiments"] if e["id"] == experiment]
     assert record["requests"][0]["resources"][0]["briefing"] == resource["briefing"]
     assert [r["id"] for r in record["resources"]] == [resource["id"]]
+
+
+def test_answering_a_draft_question_moves_the_experiment_to_the_follow_up_order(store):
+    from labfactory import first_draft
+
+    project = investigations.register(store, "Optics")["id"]
+    experiment = research_experiments.create(store, "Reviewer", {
+        "project_id": project, "request_id": str(uuid4()), "question": "Does the wavelength hold?"})["id"]
+    objective = "Draft a procedure to check wavelength accuracy on the Agilent Cary 60"
+    requested = investigations.resolve(store, "Reviewer", {
+        **request(project, objective, kind="procedure"), "experiment_id": experiment})
+    original, = requested["resources"]
+    assert first_draft.detail(store, original["id"])["state"] == "needs_input"
+    follow_up = first_draft.answer(store, "Reviewer", original["id"], {
+        "request_id": str(uuid4()), "title": "Wavelength check",
+        "text": "Scan the holmium oxide filter and compare the 361 nm peak to its certified value."})["order"]["id"]
+    assert follow_up != original["id"]
+    inv = investigations.inventory(store, project)
+    current, = [r for r in inv["resources"] if r["kind"] == "procedure"]
+    record, = [e for e in inv["experiments"] if e["id"] == experiment]
+    attached, = record["resources"]
+    assert attached["id"] == follow_up and "next_order" not in attached
+    assert attached["status"] == current["status"] != "superseded"
+    assert attached["previous_orders"] == [original["id"]]
+    assert [r["id"] for r in record["requests"][0]["resources"]] == [original["id"]]
