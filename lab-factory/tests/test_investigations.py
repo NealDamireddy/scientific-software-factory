@@ -503,10 +503,8 @@ def _project_lab(store):
 def test_new_procedure_pins_shared_text_for_a_matched_source(store, monkeypatch, tmp_path):
     from labfactory import library
     from labfactory.workorders import WorkOrders
-    cli = tmp_path / "codex"
-    cli.write_text('#!/bin/sh\n[ "$*" = "login status" ]\n')
-    cli.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path))
+    from labfactory import workers
+    workers.seen(store, "Bench worker")
     _project_lab(store)
     entry = library.add(store, "Ana", "Wavelength accuracy is checked with the internal filter.", source_id=CARY_ID)
     resource = _procedure(store, CARY_OBJECTIVE)
@@ -560,7 +558,7 @@ def test_library_only_request_can_be_answered_without_a_signed_in_drafter(store,
 @pytest.mark.parametrize("document_id", ["method-1", "library:my-own-note"])
 def test_real_documents_still_go_to_the_drafter_when_none_is_available(store, monkeypatch, document_id):
     from labfactory import first_draft, procedure_drafts, source_drafter
-    monkeypatch.setattr(source_drafter, "available", lambda: False)
+    monkeypatch.setattr(source_drafter, "available", lambda *_: False)
     _project_lab(store)
     experiment, _ = store.get_experiment("proj")
     doc = Document(document_id, "note", "Own notes", "me", "Some prose that is not a method.")
@@ -579,6 +577,27 @@ def test_worker_draft_path_pins_library_text(store):
     assert resource["briefing"]["references"][0]["document_id"] == "library:" + CARY_ID
     findings = briefing.load(store, resource["id"])["reference_library"]["findings"]
     assert [f["id"] for f in findings if f.get("document_id") == "library:" + CARY_ID] == [CARY_ID]
+
+
+@pytest.mark.usefixtures("no_spacing")
+def test_inventory_reports_a_draft_that_failed_three_times_and_recovers_on_retry(store):
+    from labfactory import library, source_drafter, workers
+    workers.seen(store, "Bench worker")
+    _project_lab(store)
+    library.add(store, "Ana", "Wavelength accuracy is checked with the internal filter.", source_id=CARY_ID)
+    order = _procedure(store, CARY_OBJECTIVE)["id"]
+
+    def status():
+        return {r["id"]: r["status"] for r in investigations.resources(store, "proj")}[order]
+
+    assert status() == "in_progress"
+    for attempt in range(1, source_drafter.MAX_ATTEMPTS + 1):
+        job = source_drafter.claim(store)
+        source_drafter.fail(store, order, job["token"], "no model")
+        assert status() == ("failed" if attempt == source_drafter.MAX_ATTEMPTS else "in_progress")
+    assert source_drafter.job_state(store, order)["state"] == "failed"
+    source_drafter.retry(store, order)
+    assert status() == "in_progress"
 
 
 def test_colliding_library_document_is_not_claimed(store):
@@ -623,7 +642,7 @@ def test_library_read_failure_after_the_transaction_ended_is_not_hidden(store):
 
 def test_new_procedure_pins_the_labs_own_contributed_text(store, monkeypatch):
     from labfactory import source_drafter
-    monkeypatch.setattr(source_drafter, "available", lambda: True)
+    monkeypatch.setattr(source_drafter, "available", lambda *_: True)
     from labfactory import library
     lab_id = _project_lab(store)
     library.add(store, "Ana", "Zero the archive balance before use.", title="Archive balance worksheet", lab_id=lab_id)
@@ -699,7 +718,7 @@ def test_full_blob_retries_investigation_without_optional_pins(tmp_path, monkeyp
     _, initial = blob_storage._mutate(path.read_bytes(), seed, True)
     objective = ("Ask a worker to draft a procedure. " if worker else "") + CARY_OBJECTIVE
     req = request("proj", objective, kind="procedure")
-    monkeypatch.setattr(source_drafter, "available", lambda: True)
+    monkeypatch.setattr(source_drafter, "available", lambda *_: True)
 
     def create(store):
         return investigations.resolve(store, "R", req)
@@ -738,3 +757,52 @@ def test_full_blob_retries_investigation_without_optional_pins(tmp_path, monkeyp
         blob_storage._mutate(initial, too_large, True)
     assert error.value.sqlite_errorcode == sqlite3.SQLITE_FULL
     assert attempts == [False, True]
+
+
+def _author_states(store):
+    return {r["id"]: r["author_state"] for r in investigations.resources(store, "proj") if r["kind"] == "procedure"}
+
+
+def _drafting_procedure(store):
+    from labfactory import library, workers
+    workers.seen(store, "Bench worker")
+    _project_lab(store)
+    library.add(store, "Ana", "Wavelength accuracy is checked with the internal filter.", source_id=CARY_ID)
+    order = _procedure(store, CARY_OBJECTIVE)["id"]
+    assert [r["status"] for r in investigations.resources(store, "proj") if r["id"] == order] == ["in_progress"]
+    return order
+
+
+def test_a_queued_draft_has_the_author_state_queued(store):
+    order = _drafting_procedure(store)
+    assert _author_states(store) == {order: "queued"}
+
+
+def test_a_leased_draft_has_the_author_state_running_until_the_lease_expires(store):
+    from labfactory import source_drafter
+    order = _drafting_procedure(store)
+    source_drafter.claim(store)
+    assert _author_states(store) == {order: "running"}
+    store.connection.execute("UPDATE procedure_author_jobs SET expires=unixepoch()-1")
+    assert _author_states(store) == {order: "queued"}
+
+
+def test_a_failed_attempt_leaves_a_draft_queued_and_the_limit_has_no_author_state(store, no_spacing):
+    from labfactory import source_drafter
+    order = _drafting_procedure(store)
+    for attempt in range(1, source_drafter.MAX_ATTEMPTS + 1):
+        source_drafter.fail(store, order, source_drafter.claim(store)["token"], "no model")
+        assert _author_states(store) == {order: None if attempt == source_drafter.MAX_ATTEMPTS else "queued"}
+    source_drafter.retry(store, order)
+    assert _author_states(store) == {order: "queued"}
+
+
+def test_a_written_draft_and_a_deterministic_procedure_have_no_author_state(store):
+    from labfactory import source_drafter
+    order = _drafting_procedure(store)
+    plain = _procedure(store, "Reference alignment")["id"]
+    assert plain != order and _author_states(store)[plain] is None
+    job = source_drafter.claim(store, order)
+    source_drafter.commit(store, order, job["token"], {
+        "candidate": {"needs_input": "Which filter?"}, "plan": [], "input_kind": None, "corrections": []})
+    assert _author_states(store) == {order: None, plain: None}

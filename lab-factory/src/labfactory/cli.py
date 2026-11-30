@@ -51,7 +51,8 @@ def _parser() -> argparse.ArgumentParser:
     requeue.add_argument("--claim", type=int, required=True, metavar="CLAIM_ID")
     requeue.add_argument("--by", required=True, metavar="REVIEWER")
     requeue.add_argument("--reason", required=True, metavar="TEXT")
-    groups.add_parser("serve", help="serve the four agent tools over stdio")
+    groups.add_parser("serve", help="serve the agent tools over stdio")
+    groups.add_parser("worker", add_help=False, help="run the background worker (see labfactory worker --help)")
     return parser
 
 
@@ -158,7 +159,17 @@ def _operate(args, store: Store) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["worker"]:
+        from .worker import main as worker_main
+
+        return worker_main(argv[1:])
+    parser = _parser()
+    args, extra = parser.parse_known_args(argv)
+    if args.group == "worker":
+        parser.error("Put worker first: labfactory worker --url … (see labfactory worker --help).")
+    if extra:
+        parser.error("unrecognized arguments: " + " ".join(extra))
     try:
         if args.group == "serve":
             from .mcp_server import build_server

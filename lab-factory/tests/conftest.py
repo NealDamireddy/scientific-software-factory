@@ -28,3 +28,19 @@ def store(tmp_path):
 
     with Store(tmp_path / "lf.db") as db:
         yield db
+
+
+@pytest.fixture
+def finish_drafts():
+    """Complete queued drafts as a worker would; wraps tests/drafting.py (tests/ is not a package)."""
+    from drafting import finish_drafts as finish
+
+    return finish
+
+
+@pytest.fixture
+def no_spacing(monkeypatch):
+    """For tests about attempts and queue order, not about the five-minute spacing between attempts."""
+    from labfactory import source_drafter
+
+    monkeypatch.setattr(source_drafter, "RETRY_AFTER", 0)

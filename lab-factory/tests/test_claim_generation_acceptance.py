@@ -40,6 +40,7 @@ def test_submission_claim_generation(db, submission):
                 assert {tool.name for tool in tools.tools} == {
                     "list_work_orders", "get_work_order_context",
                     "claim_work_order", "submit_artifact",
+                    "claim_procedure_draft", "submit_procedure_draft", "fail_procedure_draft", "worker_check_in",
                 }
                 listed = await session.call_tool("list_work_orders", {"status": "open"})
                 assert not listed.isError, listed.content

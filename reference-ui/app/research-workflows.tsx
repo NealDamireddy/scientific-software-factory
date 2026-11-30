@@ -14,6 +14,7 @@ import {
   type Procedure,
   type RequestSummary,
 } from "./research-api";
+import { draftStatus, nextPollDelay } from "./draft-status";
 import "./research-workflows.css";
 
 type Workflow = "analysis-apps" | "stage-plots" | "procedures";
@@ -38,15 +39,25 @@ export function useRead<T>(path: string | undefined, pending?: (value:T) => bool
     const requestPath = path;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let delay = nextPollDelay();
+    let waiting = false;
+    const again = () => {
+      timer = setTimeout(read, delay);
+      delay = nextPollDelay(delay);
+    };
     async function read() {
       try {
         const value = await researchRequest<T>(requestPath, undefined, controller.signal);
         if (controller.signal.aborted) return;
         setData(value);
-        if (pending?.(value)) timer = setTimeout(read, 3000);
+        setError("");
+        waiting = Boolean(pending?.(value));
       } catch (failure) {
-        if (!controller.signal.aborted) setError(message(failure));
+        if (controller.signal.aborted) return;
+        // A transient failure keeps the shown data; only a read that never produced a value stops here.
+        setError(message(failure));
       }
+      if (waiting) again();
     }
     void read();
     return () => { controller.abort(); clearTimeout(timer); };
@@ -314,9 +325,31 @@ export function AppDetail({ id, embedded = false }: { id: string; embedded?: boo
   );
 }
 
-export function DraftDetail({ id, open, embedded = false }: { id: string; open: (id: string) => void; embedded?: boolean }) {
+const draftPending = (draft: Procedure) => draftStatus(draft.state, draft.author ?? null, true).polling;
+
+export function DraftDetail({ id, open, embedded = false, onChange }: {
+  id: string; open: (id: string) => void; embedded?: boolean; onChange?: () => void;
+}) {
   const path = endpoints.procedures + "/" + encodeURIComponent(id);
-  const { data, error, refresh } = useRead<Procedure>(path);
+  const { data, error, refresh } = useRead<Procedure>(path, draftPending);
+  const status = data ? draftStatus(data.state, data.author ?? null, data.worker_connected ?? undefined) : undefined;
+  const [retryError, setRetryError] = useState("");
+  const [retrying, setRetrying] = useState(false);
+  // A successful retry reads the draft again, which replaces `data` and ends the wait.
+  useEffect(() => setRetrying(false), [data]);
+  async function retry() {
+    if (retrying) return;
+    setRetrying(true);
+    setRetryError("");
+    try {
+      await researchRequest(path + "/retry", {});
+      refresh();
+      onChange?.();
+    } catch (failure) {
+      setRetryError(message(failure));
+      setRetrying(false);
+    }
+  }
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [method, setMethod] = useState("");
@@ -328,8 +361,11 @@ export function DraftDetail({ id, open, embedded = false }: { id: string; open: 
       {data ? (
         <>
           {embedded ? <details><summary>Procedure record</summary>
-            <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}</p>
-          </details> : <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}</p>}
+            <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}{data.drafted_by && data.submission ? ` · drafted by ${data.drafted_by}` : ""}</p>
+          </details> : <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}{data.drafted_by && data.submission ? ` · drafted by ${data.drafted_by}` : ""}</p>}
+          {status?.text && <p role="status" className="draft-status">{status.text}</p>}
+          {status?.canRetry && <button className="ws-button" disabled={retrying} onClick={retry}>{retrying ? "Retrying…" : "Try drafting again"}</button>}
+          <Notice error={retryError} />
           {embedded && data.state === "needs_input" && <p>This procedure needs input before the worker can finish the draft.</p>}
           {data.previous_order && (
             <button

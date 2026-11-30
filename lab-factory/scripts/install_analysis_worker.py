@@ -1,4 +1,4 @@
-"""Install the signed-in Mac analysis author as a per-user launchd job."""
+"""Install the signed-in Mac worker (drafts and analysis work) as a per-user launchd job."""
 import argparse
 import os
 from pathlib import Path
@@ -32,13 +32,14 @@ def main():
     subprocess.run([uv, "sync", "--locked", "--no-dev", "--no-editable", "--project", str(project)],
                    check=True, env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(venv)})
     python = str(venv / "bin/python")
-    subprocess.run([python, "-I", "-c", "import labfactory.tabular_worker"], check=True, cwd=root)
+    subprocess.run([python, "-I", "-c", "import labfactory.worker"], check=True, cwd=root)
     plist = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
     plist.parent.mkdir(parents=True, exist_ok=True)
     config = {
-        "Label": LABEL, "StartInterval": 90, "RunAtLoad": True, "ProcessType": "Background",
-        "ProgramArguments": [python, "-I", "-m", "labfactory.tabular_worker", "--url", args.url,
-                             "--worker", args.worker, "--token-file", str(token)],
+        "Label": LABEL, "RunAtLoad": True, "KeepAlive": True, "ProcessType": "Background",
+        "ProgramArguments": [python, "-I", "-m", "labfactory.worker", "--url", args.url,
+                             "--worker", args.worker, "--token-file", str(token),
+                             "--interval", "20"],
         "WorkingDirectory": str(root), "StandardOutPath": str(logs / "author.log"),
         "StandardErrorPath": str(logs / "author-errors.log"),
         "EnvironmentVariables": {"HOME": str(Path.home()), "PATH": f"{Path(codex).parent}:/usr/bin:/bin:/usr/sbin:/sbin"},
@@ -52,7 +53,7 @@ def main():
         subprocess.run(["launchctl", "bootout", domain + "/" + LABEL], check=True)
     plist.write_bytes(plistlib.dumps(config))
     subprocess.run(["launchctl", "bootstrap", domain, str(plist)], check=True)
-    print(f"Installed {LABEL} for {revision[:12]}. Checks the shared queue every 90 seconds.")
+    print(f"Installed {LABEL} for {revision[:12]}. The worker runs continuously and is restarted if it stops.")
 
 
 if __name__ == "__main__":

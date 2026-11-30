@@ -79,11 +79,28 @@ uv run --locked python -c 'from getpass import getpass; from labfactory.hosted_a
 
 Preserve the map entries for identities that continue to need access. After changing the production environment, deploy the project again. Restrict or retire previous deployment URLs that still use the old environment. Named reviewer sessions expire after eight hours. Changing a reviewer’s verifier or the session signing key invalidates affected sessions on the new deployment.
 
-Give each agent only its own bearer token and worker name. The four MCP tools list work, retrieve pinned context, claim and submit. A reviewer can approve or reject using the portal or the reviewer API. The release event records the reviewer identity, submission number and reviewed artifact digest. The Vercel project and storage administrators are trusted to manage credentials and stored data.
+Give each agent only its own bearer token and worker name. The four MCP tools list work, retrieve pinned context, claim and submit for analysis and procedure orders. Procedure drafts use four more: `claim_procedure_draft` leases the next queued draft, `submit_procedure_draft` records an authored draft after the server verifies it, `fail_procedure_draft` reports a failed attempt, and `worker_check_in` tells the site the worker is connected. A reviewer can approve or reject using the portal or the reviewer API. The release event records the reviewer identity, submission number and reviewed artifact digest. The Vercel project and storage administrators are trusted to manage credentials and stored data.
 
-## Background analysis worker
+## Background worker
 
-The Vercel service retains the orders. The user-selected author uses the existing local Codex sign-in and a dedicated MCP worker token. From `lab-factory/` in a committed release on macOS, run the installer for the signed-in user.
+The server queues procedure drafts, offline apps, stage plots and tabular analyses and never runs a model itself. One worker process claims and completes all of it over the agent API. Run it on any machine with a signed-in Codex CLI:
+
+```sh
+labfactory worker --url https://neal-lab-factory.vercel.app/mcp --worker lab-agent \
+  --token-file "$HOME/.config/labfactory/neal-lab-factory/agent-token" --interval 20
+```
+
+The worker name must be configured in `LABFACTORY_AGENTS` with its own token. Several workers may run at once: each draft is leased to one worker at a time, and a draft lease lasts 33 minutes. A failed draft is not offered again for five minutes, and a draft that fails three times stops until someone presses **Try drafting again** on the researcher's page, which shows its error. An analysis claim expires after 30 minutes, after which another worker may take the request over. Without a connected worker, new drafts wait in the queue.
+
+The worker checks its Codex CLI sign-in about once a minute. While the CLI is not signed in, the worker claims nothing and does not check in, so the site reports that no worker is connected and stops queueing library-only orders for it; it logs `Codex CLI is not signed in; not claiming work.` once, checks again about once a minute, never exits, and logs `Codex CLI is signed in; claiming work.` when the sign-in returns. After three failed drafts in a row (a rate limit or an outage, for example) it stops claiming drafts and checking in for ten minutes and logs `3 drafts failed in a row; not claiming drafts for 10 minutes.`; it then tries one draft, and a further failure pauses it again at once. Analysis work continues during a pause.
+
+Against a hosted site, poll every 15 to 30 seconds (`--interval`; the default is 5). On the Vercel Blob backend each heartbeat is a whole-database write, at most once a minute per worker. The worker logs one line per event to stderr, prefixed `Worker:`; it never prints a token. `--once` runs a single cycle and exits.
+
+**Upgrading.** A Mac worker installed before this release keeps running the old one-pass script. That script never checks in, so the site reports no worker connected until you run `install_analysis_worker.py` again from the new release.
+
+**First worker after upgrading.** Every procedure draft that was left without a submission, for example by an earlier "drafter unavailable" error, is now queued. Once the first worker connects it drafts them all automatically, at up to about fifteen model calls each. To see them first, call `GET /api/procedure-drafts`: the drafts with status `drafting` are the ones waiting for a worker.
+
+To keep a worker running on a Mac, run the installer from `lab-factory/` in a committed release for the signed-in user.
 
 ```sh
 python3 scripts/install_analysis_worker.py --url https://neal-lab-factory.vercel.app/mcp \
@@ -91,4 +108,4 @@ python3 scripts/install_analysis_worker.py --url https://neal-lab-factory.vercel
 launchctl print "gui/$(id -u)/com.labfactory.analysis-author"
 ```
 
-It checks the queue at login and every 90 seconds while the Mac is awake and online. An interrupted claim can be resumed by the same worker. The installed worker uses a version-specific Python environment under `~/.local/share/labfactory/analysis-worker/`. Its logs are in the `logs/` subdirectory. An explicit `needs_input` stops that order for reviewer attention. Correct incomplete inputs by creating a new order with a revised protocol or mapping. To process one order manually, run `python -m labfactory.tabular_worker --url URL/mcp --worker NAME --token-file PATH --order WO-N` in the project environment.
+It runs one long-lived `python -m labfactory.worker` process, started at login and restarted by launchd if it stops, so the count that stops retrying a failing analysis request after three failures survives between polls. It polls every 20 seconds and checks in with the site every minute while it works. The installed worker uses a version-specific Python environment under `~/.local/share/labfactory/analysis-worker/`. Its logs are in the `logs/` subdirectory. An explicit `needs_input` stops that order for reviewer attention. Correct incomplete inputs by creating a new order with a revised protocol or mapping. To process one analysis order manually, run `python -m labfactory.tabular_worker --url URL/mcp --worker NAME --token-file PATH --order WO-N` in the project environment.

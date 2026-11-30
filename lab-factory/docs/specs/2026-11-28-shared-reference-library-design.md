@@ -43,7 +43,11 @@ themselves.
 - Accounts, lab membership or access control. "Lab-private" means the entry is used only for work in
   that lab and is listed under that lab; it is not an authorization boundary until accounts exist.
 - Pinning library text to analysis apps and stage plots. They keep pointer-only references.
-- A background job runner (the next piece of work).
+- A background job runner (the next piece of work; since built, see
+  `2026-11-29-background-worker-design.md`).
+- Connectors that fetch text from an outside service. People still supply the text. A future
+  connector would add entries through the same library store, so pinning and citation need no
+  change.
 - Removing the per-investigation copy of an answered source from the experiment record.
 
 ## Anti-goals

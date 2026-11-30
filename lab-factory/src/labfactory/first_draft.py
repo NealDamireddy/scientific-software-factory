@@ -4,7 +4,7 @@ from dataclasses import asdict
 import json
 import re
 
-from . import briefing, library, method_drafter, procedure_drafts, source_drafter
+from . import briefing, library, method_drafter, procedure_drafts, source_drafter, workers
 from .artifacts import parse_artifact
 from .checks import check_artifact
 from .context import ContextError, canonical_digest, canonical_json, experiment_from_dict, lab_from_dict
@@ -83,11 +83,16 @@ def detail(store, order_id):
         if findings and not any(f["locator"] in question and f["title"] in question for f in findings):
             source = findings[0]
             question += f" A possible source for the passage is {source['title']} ({source['locator']})."
+    claimant = store.connection.execute("SELECT worker FROM procedure_author_claims WHERE work_order_id=?",
+                                        (order_id,)).fetchone()
     return {
         "decision_evidence": json.loads(assessment["plan"]) if assessment and assessment["plan"] else [],
         "input_kind": input_kind,
         "documents": [{"id": d.id, "title": d.title, "kind": d.kind} for d in (*exp.documents, *lab.documents)],
         "order": asdict(order), "state": state, "question": question,
+        "author": source_drafter.job_state(store, order_id),
+        "worker_connected": workers.any_active(store) if state == "drafting" else None,
+        "drafted_by": claimant["worker"] if claimant else None,
         "question_step": None if row["question_step"] is None else row["question_step"] + 1,
         "previous_order": linked["previous_order"], "next_order": linked["next_order"],
         "submission": asdict(submission) if submission else None,
@@ -127,7 +132,8 @@ def _compile(store, order, actor, data, fingerprint, document_id, *, previous_pl
     if document_id is None and documents and not method_drafter.applicable_methods(lab, experiment):
         # The stored experiment excludes added library pins, including when native IDs use the same prefix.
         stored, _ = store.get_experiment(order.experiment_id, order.experiment_revision)
-        if lab.documents or stored.documents or source_drafter.available():
+        # Pinned library text alone does not justify queueing a draft when no worker is connected.
+        if lab.documents or stored.documents or source_drafter.available(store):
             return _register_author(store, order, actor, data, fingerprint)
     method, question = method_drafter.select_method(lab, experiment, document_id)
     plan = []

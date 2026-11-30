@@ -63,6 +63,8 @@ _SCHEMA = {
         worker TEXT NOT NULL, submission TEXT NOT NULL, answer TEXT, answered_by TEXT,
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(request_id, turn)
     )""",
+    "analysis_claims": """
+    CREATE TABLE IF NOT EXISTS analysis_claims (request_id TEXT PRIMARY KEY, expires INTEGER NOT NULL)""",
     "records": """
     CREATE TABLE IF NOT EXISTS records (
         kind TEXT NOT NULL,
@@ -122,6 +124,18 @@ _SCHEMA = {
     CREATE TABLE IF NOT EXISTS procedure_author_jobs (
         work_order_id TEXT PRIMARY KEY REFERENCES automatic_procedures(work_order_id),
         token TEXT, expires INTEGER
+    )
+    """,
+    "procedure_author_failures": """
+    CREATE TABLE IF NOT EXISTS procedure_author_failures (
+        work_order_id TEXT PRIMARY KEY REFERENCES work_orders(id), attempts INTEGER NOT NULL,
+        error TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "procedure_author_claims": """
+    CREATE TABLE IF NOT EXISTS procedure_author_claims (
+        work_order_id TEXT PRIMARY KEY REFERENCES procedure_author_jobs(work_order_id),
+        worker TEXT NOT NULL, claimed_at INTEGER NOT NULL
     )
     """,
     "procedure_decision_evidence": """
@@ -234,6 +248,8 @@ _SCHEMA = {
         FOREIGN KEY (work_order_id, submission) REFERENCES submissions(work_order_id, number)
     )
     """,
+    "worker_heartbeats": """
+    CREATE TABLE IF NOT EXISTS worker_heartbeats (worker TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)""",
 }
 
 

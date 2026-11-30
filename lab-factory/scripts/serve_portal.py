@@ -70,32 +70,38 @@ async def local_application(scope, receive, send):
         await portal(scope, receive, send_with_headers)
 
 
-async def serve_with_worker(database, port):
-    from labfactory.hosted_auth import token_digest
-    from labfactory.store import Store
-    from labfactory.tabular_worker import once
+def worker_wanted(requested):
+    """Start a local worker only when asked to and a signed-in Codex CLI can do the work."""
+    if not requested:
+        return False
+    from labfactory import source_drafter
+    if source_drafter.cli_signed_in():
+        return True
+    print("No Codex CLI found: queued work waits for a worker.", flush=True)
+    return False
 
-    identity, token = "Local drift author", secrets.token_urlsafe(32)
+
+def report_worker_stopped(task):
+    """Say so once if the worker task ends with an error while the server keeps running."""
+    if not task.cancelled() and (exc := task.exception()):
+        print(f"Local worker stopped: {type(exc).__name__}: {exc}", flush=True)
+
+
+async def serve_with_worker(port):
+    from labfactory import worker
+    from labfactory.hosted_auth import token_digest
+
+    identity, token = "Local worker", secrets.token_urlsafe(32)
     configured = json.loads(os.environ.get("LABFACTORY_AGENTS", "{}"))
     os.environ["LABFACTORY_AGENTS"] = json.dumps({**configured, identity: token_digest(token)})
     server = uvicorn.Server(uvicorn.Config(local_application, host="127.0.0.1", port=port, access_log=False))
 
     async def work():
-        with Store(database) as store:
-            while not server.should_exit:
-                if server.started:
-                    jobs = store.connection.execute(
-                        "SELECT id FROM drift_requests WHERE id LIKE 'PLOT-%' AND (status='open' OR (status='in_progress' AND worker=?)) "
-                        "ORDER BY rowid", (identity,)).fetchall()
-                    for job in jobs:
-                        if server.should_exit:
-                            break
-                        try:
-                            await once(f"http://127.0.0.1:{port}/mcp", token, identity, job["id"])
-                        except Exception as exc:
-                            print(f"Local drift author: {type(exc).__name__}: {exc}", flush=True)
-                await asyncio.sleep(3)
+        while not server.started and not server.should_exit:
+            await asyncio.sleep(0.2)
+        await worker.run(f"http://127.0.0.1:{port}/mcp", token, identity, stop=lambda: server.should_exit)
     task = asyncio.create_task(work())
+    task.add_done_callback(report_worker_stopped)
     try:
         await server.serve()
     finally:
@@ -103,7 +109,7 @@ async def serve_with_worker(database, port):
         await asyncio.gather(task, return_exceptions=True)
 
 
-def serve(database, port, drift_worker=False):
+def serve(database, port, worker=False):
     database.parent.mkdir(parents=True, exist_ok=True)
     for key in ("VERCEL", "VERCEL_ENV"):
         os.environ.pop(key, None)
@@ -112,27 +118,33 @@ def serve(database, port, drift_worker=False):
     os.environ.setdefault("LABFACTORY_AGENTS", "{}")
     print(f"Lab Factory researcher workspace: http://127.0.0.1:{port}/\n"
           f"Local work orders: {database}", flush=True)
-    if drift_worker:
-        asyncio.run(serve_with_worker(database, port))
+    if worker_wanted(worker):
+        asyncio.run(serve_with_worker(port))
     else:
         uvicorn.run(local_application, host="127.0.0.1", port=port)
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--drift-worker", action="store_true", help="Process queued stage plots with the signed-in local author.")
+    parser.add_argument("--worker", "--drift-worker", dest="worker", action="store_true",
+                        help="Run a local worker for queued drafts, apps, plots and analyses with the signed-in Codex CLI.")
     parser.add_argument("--database", type=Path, default=os.environ.get("LABFACTORY_LOCAL_DB"),
                         help="Use an existing Lab Factory SQLite database.")
     parser.add_argument("--temporary", action="store_true", help="Discard this local session's orders on exit.")
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     if not all((PROJECT / f"public/{site}/index.html").is_file() for site in ("evolve", "research")):
         parser.error("Run npm run build:lab from the repository root to build the researcher workspace and EVOLVE demos.")
     if args.temporary:
         with TemporaryDirectory(prefix="lab-portal-") as scratch:
-            serve(Path(scratch) / "portal.sqlite3", args.port, args.drift_worker)
+            serve(Path(scratch) / "portal.sqlite3", args.port, args.worker)
     else:
-        serve(args.database or PROJECT.parent / "runs/lab-factory/portal.sqlite3", args.port, args.drift_worker)
+        serve(args.database or PROJECT.parent / "runs/lab-factory/portal.sqlite3", args.port, args.worker)
 
 
 if __name__ == "__main__":

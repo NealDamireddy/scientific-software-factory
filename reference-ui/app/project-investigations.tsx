@@ -10,7 +10,7 @@ import { formatBytes, replacesShared, scopeLabel, shareable, type LibraryEntry }
 export type Project = { id: string; title: string; lab_id?: string; lab_name?: string; hypothesis?: string };
 export type Resource = {
   id: string; title: string; kind: "app" | "procedure" | "data"; status?: string;
-  path?: string; automatic?: boolean; tabular?: boolean; reused?: boolean; submission?: number;
+  path?: string; automatic?: boolean; tabular?: boolean; reused?: boolean; submission?: number; author_state?: "queued" | "running" | null;
   briefing?: {
     skills: {id: string; name: string; version: string}[];
     references: {id: string; kind: string; title: string; url: string; locator: string; document_id?: string}[];
@@ -79,9 +79,9 @@ function WorkerProcedure({id}: {id: string}) {
 
 const resourceIcon = {app: ChartColumn, procedure: ClipboardList, data: FileSpreadsheet};
 
-function ResourceItem({item, projectId, showByDefault = false, objective, experimentId, usedIn, open}: {
+function ResourceItem({item, projectId, showByDefault = false, objective, experimentId, usedIn, open, refresh}: {
   item: Resource; projectId: string; showByDefault?: boolean; objective?: string; experimentId?: string;
-  usedIn?: ResearchExperimentSummary[]; open: (id: string) => void;
+  usedIn?: ResearchExperimentSummary[]; open: (id: string) => void; refresh: () => void;
 }) {
   const [expanded, setExpanded] = useState(showByDefault);
   const [draft, setDraft] = useState(item.id);
@@ -102,7 +102,7 @@ function ResourceItem({item, projectId, showByDefault = false, objective, experi
       <button key={e.id} onClick={() => open(e.id)}>{e.title}</button>)}</div>}
     {expanded && !item.path && !item.tabular && <div className="project-resource-view">{item.kind === "app"
       ? <AppDetail id={item.id} embedded/> : item.automatic
-      ? <DraftDetail key={draft} id={draft} open={setDraft} embedded/> : <WorkerProcedure id={item.id}/>}</div>}
+      ? <DraftDetail key={draft} id={draft} open={setDraft} embedded onChange={refresh}/> : <WorkerProcedure id={item.id}/>}</div>}
     {item.kind === "procedure" && item.status === "released" &&
       <a href={"#analysis/new?" + new URLSearchParams({project:projectId, procedure:item.id, ...(experimentId && {experiment:experimentId})})}>Use this procedure for a tabular analysis</a>}
     {!!(item.briefing || item.library?.length) && <details className="project-briefing">
@@ -144,7 +144,9 @@ function experimentStatus(experiment: Experiment) {
   switch (item.status) {
     case "open": return subject + " is waiting for a worker.";
     case "drafting":
-    case "in_progress": return item.kind === "procedure" ? "A worker is drafting your procedure." : "A worker is building your analysis app.";
+    case "in_progress":
+      if (item.kind !== "procedure") return "A worker is building your analysis app.";
+      return item.automatic ? (item.author_state === "running" ? "A worker is drafting your procedure." : "Your procedure is queued for drafting.") : "A worker is writing your procedure.";
     case "in_review": return subject + (item.kind === "procedure" ? " draft" : "") + " is ready for review.";
     case "released":
     case "ready": return subject + " is ready to use.";
@@ -266,8 +268,9 @@ function LabLibrary({labId}: {labId: string}) {
   </section>;
 }
 
-function ExperimentRecord({experiment, inventory, open, onAddWork, save}: {
+function ExperimentRecord({experiment, inventory, open, onAddWork, save, refresh}: {
   experiment: Experiment; inventory: Inventory; open: RecordProps["open"]; onAddWork: RecordProps["onAddWork"]; save: SaveMetadata;
+  refresh: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const request = experiment.requests[0];
@@ -291,7 +294,7 @@ function ExperimentRecord({experiment, inventory, open, onAddWork, save}: {
       <div className="ws-sectionhead"><h2>Attached work</h2><a className="ws-button" href={"#analysis/new?" + uploadQuery}><Upload size={16} aria-hidden/>Upload readings</a></div>
       <div className="project-attached-work">{experiment.resources.map(item => <ResourceItem key={item.id}
         item={created.has(item.id) ? {...item, ...created.get(item.id)} : item}
-        projectId={experiment.project_id} experimentId={experiment.id} open={open}
+        projectId={experiment.project_id} experimentId={experiment.id} open={open} refresh={refresh}
         objective={experiment.question}
         usedIn={inventory.experiments.filter(e => e.id !== experiment.id && e.resources.some(r => r.id === item.id))}
         showByDefault={defaultWork?.some(r => r.id === item.id)}/>)}</div>
@@ -307,8 +310,11 @@ function ExperimentRecord({experiment, inventory, open, onAddWork, save}: {
   </>;
 }
 
+const inventoryPending = (inventory: Inventory) => inventory.experiments.some(e =>
+  e.resources.some(r => ["drafting", "open", "in_progress"].includes(r.status || "")));
+
 export function ProjectInvestigations({ projectId, active, open, compose, onAddWork, onChange, simulatedExperiments }: RecordProps) {
-  const {data, error, refresh} = useRead<Inventory>("research-projects?project=" + encodeURIComponent(projectId));
+  const {data, error, refresh} = useRead<Inventory>("research-projects?project=" + encodeURIComponent(projectId), inventoryPending);
   async function save(fields: Record<string,string>) {
     const endpoint = active ? "research-experiments/" + encodeURIComponent(active) : "research-projects";
     await researchRequest(endpoint, {project_id:projectId, ...fields});
@@ -320,7 +326,7 @@ export function ProjectInvestigations({ projectId, active, open, compose, onAddW
     <Notice error={error}/>
     {!data && !error && <p role="status">Loading project records…</p>}
     {data && (active ? (experiment ?
-      <ExperimentRecord key={experiment.id} experiment={experiment} inventory={data} open={open} onAddWork={onAddWork} save={save}/> :
+      <ExperimentRecord key={experiment.id} experiment={experiment} inventory={data} open={open} onAddWork={onAddWork} save={save} refresh={refresh}/> :
       <p>That experiment is unavailable in this project.</p>) : <>
       <RecordNote section="hypothesis" value={data.hypothesis} save={save}/>
       <section className="project-record-section">
@@ -339,7 +345,7 @@ export function ProjectInvestigations({ projectId, active, open, compose, onAddW
       <div className="ws-sectionhead project-materials-heading"><h2>Project resources</h2>
         <a className="ws-button" href={"#analysis/new?project=" + encodeURIComponent(projectId)}><Upload size={16} aria-hidden/>Upload project readings</a></div>
       <details className="project-disclosure"><summary><Files size={19} aria-hidden/>Data, procedures and apps ({data.resources.length})<ChevronRight className="project-chevron" size={16} aria-hidden/></summary>
-        {data.resources.length === 0 ? <p>No saved resources yet.</p> : data.resources.map(item => <ResourceItem key={item.id} item={item} projectId={projectId} open={open}
+        {data.resources.length === 0 ? <p>No saved resources yet.</p> : data.resources.map(item => <ResourceItem key={item.id} item={item} projectId={projectId} open={open} refresh={refresh}
           usedIn={data.experiments.filter(e => e.resources.some(r => r.id === item.id))}/>)}
       </details>
       <details className="project-disclosure"><summary><BookOpen size={19} aria-hidden/>Registered lab context<ChevronRight className="project-chevron" size={16} aria-hidden/></summary>

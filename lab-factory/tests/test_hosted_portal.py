@@ -258,6 +258,7 @@ def test_public_review_keeps_mcp_worker_only(client, monkeypatch):
     assert allowed.status_code == 200
     assert {tool["name"] for tool in allowed.json()["result"]["tools"]} == {
         "list_work_orders", "get_work_order_context", "claim_work_order", "submit_artifact",
+        "claim_procedure_draft", "submit_procedure_draft", "fail_procedure_draft", "worker_check_in",
     }
 
 

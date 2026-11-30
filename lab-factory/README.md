@@ -105,6 +105,10 @@ Look for `released: submission 1 by Local reviewer` and the approved artifact’
 
 During local review, use [`wo citation`](#inspect-a-pinned-citation) to read a cited document.
 
+### Run a worker
+
+The server never runs a model: drafts, apps, plots and analyses wait in a queue for a worker. From the repository root, `npm start` serves the researcher workspace and, when a signed-in Codex CLI is installed, also runs a local worker (`--worker`). Without a CLI it prints `No Codex CLI found: queued work waits for a worker.` and serves without one. To run a worker against another server, from `lab-factory/` use `uv run --locked labfactory worker --url https://SITE/mcp --worker NAME --token-file PATH`. A worker whose Codex CLI is not signed in claims nothing and does not check in, and one whose drafts keep failing pauses drafting for ten minutes; see [Background worker](docs/hosted.md#background-worker).
+
 ### Inspect a pinned citation
 
 Run `labfactory --db PATH wo citation ORDER DOCUMENT_ID` to see the document's origin, record ID and revision, document ID, kind, title, source, and full stored text. For example, inspect the lab SOP pinned to the quickstart order.
@@ -149,7 +153,7 @@ command = "uv"
 args = ["run", "--locked", "--project", "/absolute/path to/lab-factory", "labfactory", "--db", "/absolute/path to/labfactory.db", "serve"]
 ```
 
-The four agent tools are `list_work_orders`, `claim_work_order`, `get_work_order_context`, and `submit_artifact`. A rejected order reopens with the submitted artifact and reviewer's reason in its context.
+The agent tools are `list_work_orders`, `claim_work_order`, `get_work_order_context`, and `submit_artifact`; a worker can also claim, submit and fail procedure drafts with `claim_procedure_draft`, `submit_procedure_draft` and `fail_procedure_draft`, and `worker_check_in` records that a worker is connected while it works on something long. A rejected order reopens with the submitted artifact and reviewer's reason in its context.
 
 `get_work_order_context` also returns the briefing: the `skills` pinned to the work and a `reference_library` of suggested sources matched to the objective and instruments. A procedure work order returns it as a top-level `briefing` field; an analysis request (`APP-` or `PLOT-`) returns it at `contexts[0].briefing` inside `offline_app` or `drift_plot`. Suggested sources are pointers only; a worker cannot cite one until its text is added to the project.
 

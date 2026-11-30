@@ -78,4 +78,5 @@ def test_server_exposes_no_approval(tmp_path):
     tools = asyncio.run(build_server(str(tmp_path / "stdio.db")).list_tools())
     assert {tool.name for tool in tools} == {
         "list_work_orders", "get_work_order_context", "claim_work_order", "submit_artifact",
+        "claim_procedure_draft", "submit_procedure_draft", "fail_procedure_draft", "worker_check_in",
     }
