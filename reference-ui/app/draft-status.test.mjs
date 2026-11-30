@@ -63,3 +63,21 @@ test("polling starts at 3 seconds, grows by half each time and stops growing at 
   for (let i = 0; i < 7; i++) delays.push(nextPollDelay(delays[delays.length - 1]));
   assert.deepEqual(delays, [3000, 4500, 6750, 10125, 15188, 22782, 30000, 30000]);
 });
+
+test("a queued draft whose attempt failed says another is coming", () => {
+  const retry = (error) => ({ state: "queued", attempts: 1, error, retry_in: 60 });
+  const want = (text) => ({ text, polling: true, canRetry: false });
+  assert.deepEqual(draftStatus("drafting", retry("The paper review was unavailable."), true),
+    want("Attempt 1 of 3 failed: The paper review was unavailable. It will be tried again in a few minutes."));
+  assert.deepEqual(draftStatus("drafting", retry("It broke"), undefined),
+    want("Attempt 1 of 3 failed: It broke. It will be tried again in a few minutes."));
+  assert.deepEqual(draftStatus("drafting", retry("Odd.."), true),
+    want("Attempt 1 of 3 failed: Odd.. It will be tried again in a few minutes."));
+  assert.deepEqual(draftStatus("drafting", retry(null), true),
+    want("Attempt 1 of 3 failed: no details were recorded. It will be tried again in a few minutes."));
+});
+
+test("a queued draft with failed attempts still reports a missing worker first", () => {
+  assert.equal(draftStatus("drafting", { state: "queued", attempts: 2, error: "x", retry_in: 5 }, false).text
+    .startsWith("Queued. No drafting worker"), true);
+});

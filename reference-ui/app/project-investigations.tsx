@@ -10,7 +10,7 @@ import { formatBytes, replacesShared, scopeLabel, shareable, type LibraryEntry }
 export type Project = { id: string; title: string; lab_id?: string; lab_name?: string; hypothesis?: string };
 export type Resource = {
   id: string; title: string; kind: "app" | "procedure" | "data"; status?: string;
-  path?: string; automatic?: boolean; tabular?: boolean; reused?: boolean; submission?: number;
+  path?: string; automatic?: boolean; tabular?: boolean; reused?: boolean; submission?: number; author_state?: "queued" | "running" | null;
   briefing?: {
     skills: {id: string; name: string; version: string}[];
     references: {id: string; kind: string; title: string; url: string; locator: string; document_id?: string}[];
@@ -146,7 +146,7 @@ function experimentStatus(experiment: Experiment) {
     case "drafting":
     case "in_progress":
       if (item.kind !== "procedure") return "A worker is building your analysis app.";
-      return item.automatic ? "Your procedure is queued for drafting." : "A worker is writing your procedure.";
+      return item.automatic ? (item.author_state === "running" ? "A worker is drafting your procedure." : "Your procedure is queued for drafting.") : "A worker is writing your procedure.";
     case "in_review": return subject + (item.kind === "procedure" ? " draft" : "") + " is ready for review.";
     case "released":
     case "ready": return subject + " is ready to use.";

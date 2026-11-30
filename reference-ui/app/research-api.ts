@@ -72,6 +72,8 @@ export type Procedure = {
   };
   state: string;
   author?: AuthorState;
+  worker_connected?: boolean | null;
+  drafted_by?: string | null;
   question: string | null;
   question_step: number | null;
   previous_order: string | null;

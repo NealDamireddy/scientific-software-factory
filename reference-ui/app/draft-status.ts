@@ -2,6 +2,7 @@ export type AuthorState = {
   state: "queued" | "running" | "failed";
   attempts: number;
   error: string | null;
+  retry_in?: number;
 } | null;
 
 export function draftStatus(
@@ -27,11 +28,14 @@ export function draftStatus(
       canRetry: false,
     };
   }
+  // Unknown (the draft does not say) is treated as connected.
+  const failedBefore = author && author.attempts > 0
+    ? `Attempt ${author.attempts} of 3 failed: ${author.error ? author.error.replace(/\.$/, "") : "no details were recorded"}. It will be tried again in a few minutes.`
+    : "Queued for a drafting worker.";
   return {
-    // Unknown (the workers answer has not arrived, or failed) is treated as connected.
     text: connected === false
       ? "Queued. No drafting worker has checked in during the last 5 minutes, so this draft will wait until one is running."
-      : "Queued for a drafting worker.",
+      : failedBefore,
     polling: true,
     canRetry: false,
   };

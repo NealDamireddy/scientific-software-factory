@@ -326,16 +326,13 @@ export function AppDetail({ id, embedded = false }: { id: string; embedded?: boo
 }
 
 const draftPending = (draft: Procedure) => draftStatus(draft.state, draft.author ?? null, true).polling;
-const workersPending = () => true;
 
 export function DraftDetail({ id, open, embedded = false, onChange }: {
   id: string; open: (id: string) => void; embedded?: boolean; onChange?: () => void;
 }) {
   const path = endpoints.procedures + "/" + encodeURIComponent(id);
   const { data, error, refresh } = useRead<Procedure>(path, draftPending);
-  // Ask which workers are connected only while the draft itself is still being polled.
-  const workers = useRead<{ connected: boolean }>(data && draftPending(data) ? "workers" : undefined, workersPending);
-  const status = data ? draftStatus(data.state, data.author ?? null, workers.data?.connected) : undefined;
+  const status = data ? draftStatus(data.state, data.author ?? null, data.worker_connected ?? undefined) : undefined;
   const [retryError, setRetryError] = useState("");
   const [retrying, setRetrying] = useState(false);
   // A successful retry reads the draft again, which replaces `data` and ends the wait.
@@ -364,8 +361,8 @@ export function DraftDetail({ id, open, embedded = false, onChange }: {
       {data ? (
         <>
           {embedded ? <details><summary>Procedure record</summary>
-            <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}</p>
-          </details> : <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}</p>}
+            <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}{data.drafted_by && data.submission ? ` · drafted by ${data.drafted_by}` : ""}</p>
+          </details> : <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}{data.drafted_by && data.submission ? ` · drafted by ${data.drafted_by}` : ""}</p>}
           {status?.text && <p role="status" className="draft-status">{status.text}</p>}
           {status?.canRetry && <button className="ws-button" disabled={retrying} onClick={retry}>{retrying ? "Retrying…" : "Try drafting again"}</button>}
           <Notice error={retryError} />
