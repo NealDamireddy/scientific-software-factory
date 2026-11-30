@@ -273,9 +273,12 @@ test("SKILL_MD equals the file on disk and covers the loop and sign-off", () => 
 test("AGENT_SETUP tool descriptions equal the docstrings in mcp_server.py", () => {
   const source = readFileSync(join(import.meta.dirname, "../../../src/labfactory/mcp_server.py"), "utf8");
   const docstrings = [...source.matchAll(/def (\w+)\([^)]*\)[^:]*:\s*"""([^"]+)"""/g)].map((m) => ({ name: m[1], description: m[2] }));
-  assert.equal(docstrings.length, 4);
+  assert.equal(docstrings.length, 8);
+  // The four draft tools serve the background worker (`labfactory worker`); a coding agent's setup lists the other four.
+  const workerTools = ["claim_procedure_draft", "fail_procedure_draft", "submit_procedure_draft", "worker_check_in"];
+  assert.deepEqual(docstrings.map((d) => d.name).filter((name) => workerTools.includes(name)).sort(), workerTools);
   const byName = (tools: { name: string; description: string }[]) => [...tools].sort((a, b) => a.name.localeCompare(b.name));
-  assert.deepEqual(byName(AGENT_SETUP.tools), byName(docstrings));
+  assert.deepEqual(byName(AGENT_SETUP.tools), byName(docstrings.filter((d) => !workerTools.includes(d.name))));
   assert.deepEqual(AGENT_SETUP.tools.map((t) => t.name), ["list_work_orders", "get_work_order_context", "claim_work_order", "submit_artifact"]);
 });
 
