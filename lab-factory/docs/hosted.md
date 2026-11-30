@@ -1,6 +1,10 @@
 # Operating a shared Lab Factory
 
-The Vercel project root is `lab-factory/`. Vercel builds the Python function from `uv.lock`, serves the browser portal from `public/`, and routes the reviewer API and Streamable HTTP MCP through the same application. The existing local CLI and stdio server continue to use the SQLite path supplied on the command line.
+Keep the Lab Factory Vercel project rooted at `lab-factory/`. One deployment serves the reviewer at `/`, the EVOLVE workbench at `/evolve/`, and the reviewer API and Streamable HTTP MCP at their existing paths. The Python function uses this directory’s `uv.lock`.
+
+For Git deployments, enable **Include source files outside of the Root Directory in the Build Step** so the build can read the EVOLVE sources and npm lockfile from the repository root. Configure the project to build on changes to those files as well as changes under `lab-factory/`. The build command in `vercel.json` stages EVOLVE alongside the reviewer in `public/`.
+
+For a CLI upload of the Lab Factory directory alone, first run `npm ci` and `npm run build:lab` at the repository root. The subsequent subtree build verifies the prebuilt pages, replay runtime and evidence files. To verify the staged files locally, run `node lab-factory/scripts/build_portal.mjs --check` from the root. [Local portal and demo launcher](../../README.md#run-the-app)
 
 ## Who can review
 

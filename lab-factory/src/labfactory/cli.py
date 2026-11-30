@@ -20,6 +20,15 @@ def _parser() -> argparse.ArgumentParser:
         commands = groups.add_parser(record).add_subparsers(dest="command", required=True)
         commands.add_parser("put", help=f"save a revision of a {record} record").add_argument("file", type=Path)
 
+    draft = groups.add_parser("draft", help="draft a procedure from a saved goal").add_subparsers(dest="command", required=True)
+    draft.add_parser("start").add_argument("experiment_id")
+    draft.add_parser("demo")
+    source = draft.add_parser("source", help="answer a pending method question in a fresh pinned order")
+    source.add_argument("id")
+    source.add_argument("--title", required=True)
+    source.add_argument("--file", type=Path, required=True)
+    draft.add_parser("demo-source").add_argument("id")
+
     wo = groups.add_parser("wo", help="manage and review work orders").add_subparsers(dest="command", required=True)
     create = wo.add_parser("create")
     create.add_argument("experiment_id")
@@ -43,17 +52,26 @@ def _one_line(text: str) -> str:
 
 
 def _show(orders: WorkOrders, id: str) -> str:
+    from . import procedure_drafts
+
     # Read one consistent view even when a claim or review occurs concurrently.
     with orders.store.read_transaction():
         order = orders.get(id)
         submissions = orders.submissions(id)
         history = orders.history(id)
+        draft = procedure_drafts.info(orders.store, id) if order.kind == "procedure" else None
+        if draft:
+            lab, experiment = orders.pinned_context(id)
     lines = [
         f"{order.id} {order.kind} {order.status}",
         f"experiment {order.experiment_id} revision {order.experiment_revision} · "
         f"lab {order.lab_id} revision {order.lab_revision}",
         f"objective: {_one_line(order.objective)}",
     ]
+    if draft and draft["previous_order"]:
+        lines.append(f"previous draft: {draft['previous_order']}")
+    if draft and draft["next_order"]:
+        lines.append(f"follow-up draft: {draft['next_order']}")
     if order.worker is not None:
         lines.append(f"worker: {order.worker}")
     for submission in submissions:
@@ -65,6 +83,11 @@ def _show(orders: WorkOrders, id: str) -> str:
             mark = "pass" if result.passed else "FAIL"
             lines.append(f"  {mark}  {result.name}: {_one_line(result.detail)}")
         lines.append(render_artifact(order.kind, submission.artifact, experiment_id=order.experiment_id))
+
+        if draft:
+            for p in procedure_drafts.review_passages(lab, experiment, submission.artifact):
+                lines.append(f"  {_one_line(p['title'])} · {_one_line(p['source'])} · passage {p['passage']}")
+                lines.append("  " + _one_line(p['text']))
 
     if order.status == "in_review":
         lines.append(f"awaiting review: submission {submissions[-1].number}")
@@ -83,6 +106,19 @@ def _show(orders: WorkOrders, id: str) -> str:
 
 
 def _operate(args, store: Store) -> None:
+    if args.group == "draft":
+        from . import procedure_demo, procedure_drafts
+        if args.command == "start":
+            print(procedure_drafts.create(store, args.experiment_id, "operator").id)
+        elif args.command == "demo":
+            print(procedure_demo.start(store, "operator"))
+        elif args.command == "demo-source":
+            if not (procedure_drafts.info(store, args.id) or {}).get("demo"):
+                raise WorkOrderError("Choose a teaching demo order.")
+            print(procedure_drafts.add_source(store, args.id, "operator", None, None))
+        else:
+            print(procedure_drafts.add_source(store, args.id, "operator", args.title, args.file.read_text(encoding="utf-8")))
+        return
     if args.group in ("lab", "experiment"):
         data = json.loads(args.file.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
         if args.group == "lab":

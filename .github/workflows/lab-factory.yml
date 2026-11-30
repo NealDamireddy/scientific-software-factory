@@ -1,0 +1,31 @@
+name: Lab Factory
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'lab-factory/**'
+      - '.github/workflows/lab-factory.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'lab-factory/**'
+      - '.github/workflows/lab-factory.yml'
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Reviewer portal, CLI and MCP
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: lab-factory
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          cache-dependency-glob: lab-factory/uv.lock
+      - run: uv run --locked --python 3.13 pytest tests

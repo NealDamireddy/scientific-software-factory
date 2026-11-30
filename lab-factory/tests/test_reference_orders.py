@@ -152,3 +152,17 @@ def test_experiment_requirements_are_pinned_with_a_reviewer_selection(store, mon
     brief = AgentTools(store).get_work_order_context(order_id)["reference_brief"]
     assert brief["requirements"] == result["requirements"] and "meter" in brief["requirements"]
     assert {r["id"] for r in brief["findings"]} == {r["id"] for r in chosen}
+
+
+def test_reference_draft_uses_selected_passages_and_retains_brief_on_followup(store):
+    result = references.search("other-gravimetry", "Check an analytical balance")
+    source = result["findings"][0]
+    id = reference_orders.create_order(store, "Ada", selection(result, source), draft=True)["id"]
+    agent = AgentTools(store)
+    context = agent.get_work_order_context(id)
+    assert {p["document"] for p in context["passages"]} == {source["id"]}
+    agent.claim_work_order(id, "agent")
+    agent.submit_artifact(id, "agent", {"needs_input": "Which check weight is specified by the local method?"})
+    from labfactory.procedure_drafts import add_source
+    new = add_source(store, id, "Ada", "Balance check", "Use the certified check weight in the cabinet.")
+    assert agent.get_work_order_context(new)["reference_brief"] == context["reference_brief"]

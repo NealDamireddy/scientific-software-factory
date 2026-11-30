@@ -16,7 +16,7 @@ from labfactory.hosted import application
 from labfactory.hosted_auth import password_hash, token_digest
 
 ORIGIN = "https://localhost"
-EXAMPLES = Path(__file__).parents[1] / "examples" / "tabular"
+EXAMPLES = Path(__file__).parents[1] / "public" / "examples" / "tabular"
 WORKER = "analyst"
 TOKEN = "disposable-stock-example-token"
 
@@ -195,3 +195,34 @@ async def density_workflow():
 
 def test_density_from_different_protocol_and_headers_through_identical_endpoints(configured):
     asyncio.run(density_workflow())
+
+
+def test_temperature_worker_submission_and_recalibrated_batch(configured):
+    from labfactory.tabular_worker import process
+
+    def author(context, feedback):
+        assert "interpolate(standards, signal)" in context["instructions"]
+        assert "interpolate linearly" in context["analysis"]["protocol"]
+        assert_private(context, ["Check sensor", "Sensor A"])
+        return candidate("def analyze(standards, signal, factor):\n    return interpolate(standards, signal)",
+                         [([[0, 0], [1, 4]], 0.5, 1, 2), ([[8, 0], [4, 2]], 5, 1, 1.5)])
+
+    async def workflow():
+        request = example("temperature")
+        async with clients() as (reviewer, _, session):
+            order = (await reviewer.post("/api/analysis/orders", json=request)).raise_for_status().json()["id"]
+            assert await process(session, order, WORKER, author)
+            approval = {"submission": 1, "expected_reviewer": "Reviewer"}
+            (await reviewer.post(f"/api/orders/{order}/approve", json=approval)).raise_for_status()
+            path = f"/api/analysis/orders/{order}/runs"
+            original = (await reviewer.post(path, json={"submission": 1})).raise_for_status().json()
+            assert original["control"]["predicted"] == 25
+            assert [row["value"] for row in original["results"]] == [5, 34, None]
+            updated = {"submission": 1, "csv_name": "next.csv", "control_expected": 30, "control_tolerance": 0.1,
+                       "csv": request["csv"].replace("200,10", "200,20")}
+            repeat = (await reviewer.post(path, json=updated)).raise_for_status().json()
+            assert repeat["control"]["predicted"] == 30
+            assert [row["value"] for row in repeat["results"]] == [10, 36, None]
+            assert repeat["artifact_digest"] == original["artifact_digest"]
+
+    asyncio.run(workflow())

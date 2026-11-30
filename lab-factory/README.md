@@ -1,10 +1,24 @@
 # Lab Factory
 
-Lab Factory stores immutable revisions of lab and experiment records and pins both when you create a work order. An agent claims the order over MCP and submits a procedure or run plan for checks against the pinned context. A local reviewer can inspect each submission, reject it with a reason, or release a passing submission by number.
+Lab Factory stores immutable revisions of lab and experiment records and pins both when you create a work order. An agent claims the order over MCP and submits a procedure, run plan or analysis for checks against that context. A reviewer can inspect each submission, reject it with a reason, or release a passing submission by number. [Open the reviewer portal](https://neal-lab-factory.vercel.app/)
 
 ## Shared lab on Vercel
 
 The shared demo opens with public reviewer access. Anyone with the URL can download existing and new uploads, inspect control reports, replace a used control when the workflow allows it, approve or reject submissions, and run released analyses. Public decisions use one shared reviewer identity. Use data you can share publicly.
+
+Choose **EVOLVE demos** for the EPR workbench, recorded B12 experiment and simulated UV–Vis workspace. These pages use the same site as the reviewer. Choose **B12 analysis** in the reviewer to start a new analysis order, or open the recorded dilution experiment from that page. [Start the combined app locally](../README.md#run-the-app)
+
+### Draft a procedure
+
+The backend can return a cited first draft or a source question directly from a saved experiment or an inline context snapshot. [General procedure API](docs/first-draft-api.md)
+
+Open **Procedures**, choose a saved experiment, and select **Start procedure draft**. You can also start from **References** by choosing an objective and selecting the sources to pin. A connected MCP agent claims the order, searches the pinned lab and experiment documents, and submits steps with source quotes. In **Agent access**, use the connection instructions for your worker. Ask it to draft the procedure for the work-order ID.
+
+If a required method detail is missing, the agent submits a specific question. On the order, enter the source title and passage. The factory saves a new experiment revision and opens a linked order for the agent. Both orders retain their original context. During review, open **Read the cited passages in context** and check whether each passage supports its step. The automatic checks resolve quotes, match quantities and enforce instrument limits. The reviewer decides whether the method applies to this experiment.
+
+For a judge walkthrough, **Open the walkthrough** uses a simulated B12 example and a bundled submission. **Add example method and redraft** shows how resolving one missing wavelength changes the outcome. Each walkthrough has its own records.
+
+The local equivalents are `labfactory draft start EXPERIMENT_ID`, `labfactory wo show ORDER_ID`, and `labfactory draft source ORDER_ID --title TITLE --file METHOD.txt`. For the teaching example, use `labfactory draft demo` and then `labfactory draft demo-source ORDER_ID`. Agents can call `get_work_order_context` with a search query and a zero-based offset to page through pinned passages, twelve at a time.
 
 ### Upload a protocol and readings
 
@@ -40,6 +54,8 @@ uv run --locked python examples/submit_honey_analysis.py WO-N --worker lab-agent
 ```
 
 ### Try the simulated B12 analysis
+
+Use this example to review a calculation and run it on supplied absorbance readings. To see a simulated instrument acquire readings and a coding worker build a second app after dilution approval, open the [EVOLVE demo guide](../EVOLVE.md#run-the-demo).
 
 1. Open [B12 analysis](https://neal-lab-factory.vercel.app/#b12). **Start B12 example** opens a fresh review of the bundled Codex-written Python and runs the factory’s independent reference tests. You can also open an analysis order already submitted by a connected agent.
 2. Enter three simulated absorbance readings in AU. Try `0.1020`, `0.1024`, and `0.1028`. Save the readings. They stay with the order while you review the source.
@@ -93,7 +109,7 @@ uv run --locked labfactory --db "$db" wo approve WO-1 --submission 1 --by "Local
 uv run --locked labfactory --db "$db" wo show WO-1
 ```
 
-Look for `released: submission 1 by Local reviewer` and the approved artifact’s SHA-256 digest in the history. To run the tests, use `uv run --locked pytest -v`.
+Look for `released: submission 1 by Local reviewer` and the approved artifact’s SHA-256 digest in the history. To run the Lab Factory tests from this directory, use `uv run --locked pytest tests -v`.
 
 ## Connect a coding agent
 

@@ -1,0 +1,88 @@
+{
+  "work_order_id": "WO-1",
+  "number": 1,
+  "worker": "analyst",
+  "artifact": {
+    "explanation": "Fit peak area against known vial concentration in mg/L by unweighted ordinary least squares with a fitted intercept. Subtract the intercept from the measured area and divide by the fitted slope to obtain the injected vial concentration. Multiply by the row’s final-volume-to-original-volume ratio to report caffeine in the original coffee in mg/L without intermediate rounding. The host withholds signals outside the batch’s observed standard area range before calling the function. Python is the first permitted profile with the required least-squares helpers. The second test uses residuals of 1, −2, and 1 around the line area = 10 + 4 × concentration. Those residuals sum to zero and have zero dot product with the known concentrations, so that line is the least-squares fit.",
+    "language": "python",
+    "source": "def analyze(standards, signal, factor):\n    concentrations = column(standards, 1)\n    areas = column(standards, 0)\n    response_slope = slope(concentrations, areas)\n    response_intercept = intercept(concentrations, areas)\n    vial_concentration = (signal - response_intercept) / response_slope\n    return vial_concentration * factor",
+    "tests": [
+      {
+        "expected": 15,
+        "factor": 2.5,
+        "label": "Linear calibration with 2.5-fold dilution",
+        "signal": 23,
+        "standards": [
+          [
+            5,
+            0
+          ],
+          [
+            17,
+            4
+          ],
+          [
+            35,
+            10
+          ]
+        ]
+      },
+      {
+        "expected": 21,
+        "factor": 3,
+        "label": "Noncollinear standards with threefold dilution",
+        "signal": 38,
+        "standards": [
+          [
+            11,
+            0
+          ],
+          [
+            28,
+            5
+          ],
+          [
+            51,
+            10
+          ]
+        ]
+      }
+    ]
+  },
+  "artifact_digest": "0c0020b59bc2ffedc0ddb50aba0674d497f79b06ca8ac07e5b52ec0144242940",
+  "results": [
+    {
+      "name": "Agent test · Linear calibration with 2.5-fold dilution",
+      "passed": true,
+      "detail": "Expected 15, got 15."
+    },
+    {
+      "name": "Agent test · Noncollinear standards with threefold dilution",
+      "passed": true,
+      "detail": "Expected 21, got 21."
+    },
+    {
+      "name": "Blind control",
+      "passed": true,
+      "detail": "Within the pinned tolerance."
+    }
+  ],
+  "passed": true,
+  "submitted_at": "2026-11-27 22:09:23",
+  "control": {
+    "artifact_digest": "0c0020b59bc2ffedc0ddb50aba0674d497f79b06ca8ac07e5b52ec0144242940",
+    "control_digest": "3fef935d1fc65f43a84623cc1e0e80cd172a439edfcb8edbda6d538bc03110a0",
+    "edition": 1,
+    "error": 0.0,
+    "expected": 16.0,
+    "factor": 2.0,
+    "language": "python",
+    "passed": true,
+    "predicted": 16.0,
+    "reason": "",
+    "signal": 1640.0,
+    "tolerance": 0.25,
+    "unit": "mg/L",
+    "verifier": "bounded-python-v1"
+  }
+}

@@ -1,0 +1,111 @@
+{
+  "work_order_id": "WO-1",
+  "number": 1,
+  "worker": "analyst",
+  "artifact": {
+    "explanation": "MATLAB’s interp1 orders the batch standards by voltage and returns the reference temperature at an exact match. Between standards, it adds the same fraction of the temperature difference as the measured voltage spans of the voltage difference. Signal and standard voltages are in mV, and the result is in °C without rounding. The host withholds results outside the calibration interval. The protocol specifies no correction factor, so the required factor argument does not affect the result.",
+    "language": "matlab",
+    "source": "function result = analyze(standards, signal, factor)\nresult = interp1(standards(:,1), standards(:,2), signal, 'linear');\nend",
+    "tests": [
+      {
+        "expected": 25,
+        "factor": 1,
+        "label": "Interpolate between neighboring rows in an unsorted batch",
+        "signal": 275,
+        "standards": [
+          [
+            350,
+            40
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            200,
+            10
+          ]
+        ]
+      },
+      {
+        "expected": 30,
+        "factor": 2.5,
+        "label": "Interpolate in a different batch with a nonunity factor",
+        "signal": 625,
+        "standards": [
+          [
+            600,
+            20
+          ],
+          [
+            700,
+            60
+          ],
+          [
+            500,
+            -10
+          ]
+        ]
+      },
+      {
+        "expected": 17,
+        "factor": 1,
+        "label": "Return the reference temperature at an exact match",
+        "signal": 140,
+        "standards": [
+          [
+            140,
+            17
+          ],
+          [
+            240,
+            33
+          ],
+          [
+            80,
+            5
+          ]
+        ]
+      }
+    ]
+  },
+  "artifact_digest": "0ecff1fbe0a11b31dd2db3ea63bbb34f91b07db95e138ddb5352460fb3dfb823",
+  "results": [
+    {
+      "name": "Agent test · Interpolate between neighboring rows in an unsorted batch",
+      "passed": true,
+      "detail": "Expected 25, got 25."
+    },
+    {
+      "name": "Agent test · Interpolate in a different batch with a nonunity factor",
+      "passed": true,
+      "detail": "Expected 30, got 30."
+    },
+    {
+      "name": "Agent test · Return the reference temperature at an exact match",
+      "passed": true,
+      "detail": "Expected 17, got 17."
+    },
+    {
+      "name": "Blind control",
+      "passed": true,
+      "detail": "Within the pinned tolerance."
+    }
+  ],
+  "passed": true,
+  "submitted_at": "2026-11-27 22:07:38",
+  "control": {
+    "artifact_digest": "0ecff1fbe0a11b31dd2db3ea63bbb34f91b07db95e138ddb5352460fb3dfb823",
+    "control_digest": "37785774e186ff50728b0b2dba1a064bf60684b84219dc55d93034adcaafde02",
+    "edition": 1,
+    "error": 0.0,
+    "expected": 25.0,
+    "factor": 1.0,
+    "passed": true,
+    "predicted": 25.0,
+    "reason": "",
+    "signal": 275.0,
+    "tolerance": 0.1,
+    "unit": "°C"
+  }
+}

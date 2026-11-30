@@ -1,0 +1,110 @@
+{
+  "work_order_id": "WO-1",
+  "number": 1,
+  "worker": "analyst",
+  "artifact": {
+    "explanation": "The interpolation helper orders each batch’s standards by voltage, returns the reference temperature at an exact match, and interpolates linearly between adjacent standards for other in-range voltages. The host withholds voltages outside the calibration interval. The result is unrounded and reported in degrees Celsius. The protocol specifies no row factor adjustment.",
+    "source": "def analyze(standards, signal, factor):\n    temperature_c = interpolate(standards, signal)\n    return temperature_c",
+    "tests": [
+      {
+        "expected": 2.5,
+        "factor": 2.5,
+        "label": "Interpolate within the lower segment of unsorted standards",
+        "signal": 175,
+        "standards": [
+          [
+            600,
+            80
+          ],
+          [
+            100,
+            -5
+          ],
+          [
+            300,
+            15
+          ]
+        ]
+      },
+      {
+        "expected": 34,
+        "factor": 4,
+        "label": "Interpolate within the upper segment of a different batch with a nonunity factor",
+        "signal": 320,
+        "standards": [
+          [
+            500,
+            70
+          ],
+          [
+            180,
+            10
+          ],
+          [
+            260,
+            22
+          ]
+        ]
+      },
+      {
+        "expected": 7.25,
+        "factor": 0.5,
+        "label": "Return the reference temperature at an exact interior standard voltage",
+        "signal": 240,
+        "standards": [
+          [
+            520,
+            49
+          ],
+          [
+            80,
+            -11
+          ],
+          [
+            240,
+            7.25
+          ]
+        ]
+      }
+    ]
+  },
+  "artifact_digest": "0676ad983e1e1680b0abbaa81367d43582d6a9908b31661bb69a872fa62b13ed",
+  "results": [
+    {
+      "name": "Agent test · Interpolate within the lower segment of unsorted standards",
+      "passed": true,
+      "detail": "Expected 2.5, got 2.5."
+    },
+    {
+      "name": "Agent test · Interpolate within the upper segment of a different batch with a nonunity factor",
+      "passed": true,
+      "detail": "Expected 34, got 34."
+    },
+    {
+      "name": "Agent test · Return the reference temperature at an exact interior standard voltage",
+      "passed": true,
+      "detail": "Expected 7.25, got 7.25."
+    },
+    {
+      "name": "Blind control",
+      "passed": true,
+      "detail": "Within the pinned tolerance."
+    }
+  ],
+  "passed": true,
+  "submitted_at": "2026-11-27 22:06:31",
+  "control": {
+    "artifact_digest": "0676ad983e1e1680b0abbaa81367d43582d6a9908b31661bb69a872fa62b13ed",
+    "control_digest": "37785774e186ff50728b0b2dba1a064bf60684b84219dc55d93034adcaafde02",
+    "edition": 1,
+    "error": 0.0,
+    "expected": 25.0,
+    "factor": 1.0,
+    "passed": true,
+    "predicted": 25.0,
+    "reason": "",
+    "signal": 275.0,
+    "tolerance": 0.1,
+    "unit": "°C"
+  }
+}

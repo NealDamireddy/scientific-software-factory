@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stage drift across runs</title>
+<style>
+:root { font: 16px/1.5 system-ui, sans-serif; color: #172831; background: #f3f6f7; }
+body { margin: 0; }
+main { max-width: 960px; margin: auto; padding: 1rem; }
+h1 { margin: 0; font-size: clamp(1.65rem, 5vw, 2.4rem); }
+p { margin: .4rem 0 .8rem; }
+section { background: white; border: 1px solid #c6d2d8; border-radius: .6rem; margin: 1rem 0; padding: 1rem; }
+form, label { display: grid; gap: .35rem; }
+form { gap: .8rem; }
+label { font-weight: 600; }
+input, select, button { font: inherit; box-sizing: border-box; max-width: 100%; padding: .42rem; }
+button { justify-self: start; background: #14536c; color: white; border: 1px solid #14536c; border-radius: .3rem; cursor: pointer; }
+button:disabled { opacity: .55; cursor: default; }
+[hidden] { display: none !important; }
+#status { margin: 0; }
+.error { color: #a1251d; }
+canvas { display: block; width: 100%; height: 360px; }
+#runs { padding-left: 1.3rem; margin-bottom: 0; }
+#runs li { margin: .5rem 0; overflow-wrap: anywhere; }
+#runs button { margin-left: .6rem; color: #14536c; background: white; }
+</style>
+</head>
+<body>
+<main>
+<h1>Stage drift across runs</h1>
+<p>Signed displacement is stage position in millimetres minus the confirmed project origin. CSV files stay on this device.</p>
+<section aria-label="Add a run">
+<p>Choose one comma-separated CSV per run with a <code>reading</code> header and rows in acquisition order. Use a period as the decimal separator. Blank lines are skipped. Acquisition order uses the original data-row positions, starting at 1.</p>
+<form id="form">
+<label>Common horizontal axis
+<select id="axis" required><option value="">Choose an axis</option><option value="order">Acquisition order</option><option value="elapsed">Elapsed time from each run’s first included measurement</option></select></label>
+<p id="locked" hidden>Remove all plotted runs to switch the common axis.</p>
+<label>Run CSV <input id="file" type="file" accept=".csv,text/csv" required></label>
+<label id="roleField" hidden>Rows to plot <select id="role"></select></label>
+<label>Configuration used for this run
+<select id="config" required>
+<option value="">Confirm the saved configuration</option>
+<option value="0">2 mm origin · firmware 2 · millimetres</option>
+<option value="1">8 mm origin · firmware 2 · millimetres</option>
+<option value="2">2 mm origin · firmware 1 · recorded 4 ticks/mm</option>
+<option value="3">2 mm origin · firmware 1 · export mode unrecorded</option>
+</select></label>
+<label id="unitField" hidden>Confirmed export unit
+<select id="unit"><option value="">Choose a unit</option><option value="mm">Millimetres</option><option value="ticks">Encoder ticks</option></select></label>
+<label id="rateField" hidden>Confirmed ticks per millimetre <input id="rate" type="number" step="any"></label>
+<label id="timingField" hidden>Timing source for this run
+<select id="timing"><option value="">Choose a timing source</option><option value="timestamp">Numeric timestamp column</option><option value="interval">Fixed sampling interval</option></select></label>
+<label id="columnField" hidden>Timestamp column <select id="column"></select></label>
+<label id="timeUnitField" hidden>Confirmed timestamp unit
+<select id="timeUnit"><option value="">Choose a unit</option><option value="1">Seconds</option><option value="0.001">Milliseconds</option><option value="0.000001">Microseconds</option><option value="0.000000001">Nanoseconds</option><option value="60">Minutes</option><option value="3600">Hours</option></select></label>
+<label id="intervalField" hidden>Seconds between consecutive CSV data rows <input id="interval" type="number" step="any" aria-describedby="intervalHelp"></label>
+<p id="intervalHelp" hidden>Keep intervening acquisitions in the CSV, including controls. The plot counts their intervals even when their role is excluded.</p>
+<button id="add" type="submit" disabled>Add run</button>
+<p id="status" role="status" aria-live="polite"></p>
+</form>
+</section>
+<section aria-label="Drift plot">
+<p id="empty">Add a measured run to display its trace.</p>
+<canvas id="plot" role="img" aria-describedby="runs" hidden></canvas>
+<ul id="runs" aria-label="Plotted runs"></ul>
+</section>
+</main>
+<script>
+'use strict';
+const get = id => document.getElementById(id);
+const form = get('form');
+const axis = get('axis');
+const file = get('file');
+const config = get('config');
+const unit = get('unit');
+const timing = get('timing');
+const canvas = get('plot');
+const legend = get('runs');
+const configurations = [
+  {origin: 2, firmware: 2, divisor: 1},
+  {origin: 8, firmware: 2, divisor: 1},
+  {origin: 2, firmware: 1, divisor: 4},
+  {origin: 2, firmware: 1}
+];
+const colors = ['#00528c', '#9e301d', '#08714d', '#733182', '#875000', '#00646a'];
+const dashes = [[], [7, 4], [2, 3], [10, 3, 2, 3]];
+const runs = [];
+let nextRun = 1;
+let loadVersion = 0;
+let loaded = null;
+
+function showStatus(message, error = false) {
+  get('status').textContent = message;
+  get('status').classList.toggle('error', error);
+}
+function field(wrapper, input, visible) {
+  get(wrapper).hidden = !visible;
+  get(input).required = visible;
+  get(input).disabled = !visible;
+}
+function updateFields() {
+  const unknown = config.value === '3';
+  const elapsed = axis.value === 'elapsed';
+  const timestamp = elapsed && timing.value === 'timestamp';
+  const interval = elapsed && timing.value === 'interval';
+  axis.disabled = runs.length > 0;
+  get('locked').hidden = runs.length === 0;
+  field('roleField', 'role', Boolean(loaded && loaded.roleIndex >= 0));
+  field('unitField', 'unit', unknown);
+  field('rateField', 'rate', unknown && unit.value === 'ticks');
+  field('timingField', 'timing', elapsed);
+  field('columnField', 'column', timestamp);
+  field('timeUnitField', 'timeUnit', timestamp);
+  field('intervalField', 'interval', interval);
+  get('intervalHelp').hidden = !interval;
+  get('add').disabled = !loaded;
+}
+for (const select of [axis, config, unit, timing]) select.addEventListener('change', updateFields);
+
+function parseCSV(source) {
+  const text = source.replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let value = '';
+  let state = 'start';
+  function finishField() {
+    row.push(value);
+    value = '';
+    state = 'start';
+  }
+  function finishRow() {
+    if (row.length || value.trim() || state === 'closed') {
+      finishField();
+      rows.push(row);
+    }
+    row = [];
+    value = '';
+    state = 'start';
+  }
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (state === 'quoted') {
+      if (ch !== '"') value += ch;
+      else if (text[i + 1] === '"') { value += '"'; i++; }
+      else state = 'closed';
+    } else if (ch === ',') {
+      finishField();
+    } else if (ch === '\r' || ch === '\n') {
+      finishRow();
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+    } else if (ch === '"' && state === 'start') {
+      state = 'quoted';
+    } else if (state === 'closed' || ch === '"') {
+      throw new Error(`Fix malformed quoting in CSV record ${rows.length + 1}.`);
+    } else {
+      state = 'plain';
+      value += ch;
+    }
+  }
+  if (state === 'quoted') throw new Error(`Close the quoted field in CSV record ${rows.length + 1}.`);
+  finishRow();
+  return rows;
+}
+function inspectCSV(source) {
+  const [header, ...rows] = parseCSV(source);
+  if (!header || !rows.length) throw new Error('Provide a header and at least one CSV data row.');
+  const columns = header.map(name => name.trim().toLowerCase());
+  const readingIndex = columns.indexOf('reading');
+  const roleIndex = columns.indexOf('role');
+  if (readingIndex < 0 || readingIndex !== columns.lastIndexOf('reading')) {
+    throw new Error('Provide exactly one reading column.');
+  }
+  if (roleIndex !== columns.lastIndexOf('role')) throw new Error('Provide at most one role column.');
+  rows.forEach((row, i) => {
+    if (row.length !== header.length) throw new Error(`Match the header’s field count in CSV record ${i + 2}.`);
+  });
+  const roles = roleIndex < 0 ? [] : [...new Set(rows.map(row => row[roleIndex].trim()))];
+  return {header, rows, readingIndex, roleIndex, roles};
+}
+file.addEventListener('change', async () => {
+  const version = ++loadVersion;
+  const selected = file.files[0];
+  loaded = null;
+  get('role').replaceChildren(new Option('Choose rows to include', ''));
+  get('column').replaceChildren(new Option('Choose a column', ''));
+  get('timeUnit').value = '';
+  updateFields();
+  showStatus(selected ? `Reading ${selected.name}…` : '');
+  if (!selected) return;
+  try {
+    const data = inspectCSV(await selected.text());
+    if (version !== loadVersion) return;
+    loaded = {...data, name: selected.name};
+    if (data.roleIndex >= 0) {
+      get('role').add(new Option('Confirm all rows should be plotted', 'all'));
+      data.roles.forEach((role, i) => get('role').add(new Option(role === '' ? 'Role is blank' : `Role = ${role}`, String(i))));
+    }
+    data.header.forEach((name, i) => {
+      if (i !== data.readingIndex && i !== data.roleIndex && name.trim()) {
+        get('column').add(new Option(`${name.trim()} (column ${i + 1})`, String(i)));
+      }
+    });
+    showStatus(`${selected.name} · ${data.rows.length} data rows. Confirm the run settings.`);
+  } catch (error) {
+    if (version === loadVersion) showStatus(error.message || 'Choose a readable CSV file.', true);
+  }
+  if (version === loadVersion) updateFields();
+});
+
+function numberFrom(text) {
+  const value = text.trim();
+  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value) ? Number(value) : NaN;
+}
+function positive(input, message) {
+  const value = get(input).valueAsNumber;
+  if (!Number.isFinite(value) || value <= 0) throw new Error(message);
+  return value;
+}
+function collectPoints(data, origin, divisor) {
+  const elapsed = axis.value === 'elapsed';
+  const timestamps = elapsed && timing.value === 'timestamp';
+  const factor = timestamps ? Number(get('timeUnit').value) : 1;
+  const interval = elapsed && !timestamps ? positive('interval', 'Enter a positive sampling interval in seconds.') : 1;
+  const column = Number(get('column').value);
+  const role = get('role').value;
+  const points = [];
+  let start;
+  let previous = -Infinity;
+  data.rows.forEach((row, i) => {
+    let coordinate = i;
+    if (timestamps) {
+      coordinate = numberFrom(row[column]);
+      if (!Number.isFinite(coordinate) || coordinate <= previous) {
+        throw new Error(`CSV record ${i + 2} has an invalid, repeated, or backward timestamp. Check the timestamp column and provide finite, strictly increasing values in acquisition order.`);
+      }
+      previous = coordinate;
+    }
+    if (data.roleIndex >= 0 && role !== 'all' && row[data.roleIndex].trim() !== data.roles[Number(role)]) return;
+    const reading = numberFrom(row[data.readingIndex]);
+    const y = reading / divisor - origin;
+    if (!Number.isFinite(reading) || !Number.isFinite(y)) throw new Error(`Check the numeric reading and conversion in CSV record ${i + 2}.`);
+    if (start === undefined) start = coordinate;
+    const x = elapsed ? (coordinate - start) * factor * interval : i + 1;
+    if (!Number.isFinite(x) || (points.length && x <= points[points.length - 1].x)) {
+      throw new Error(`Elapsed time is out of range or loses precision in CSV record ${i + 2}. Check the timing settings or use timestamps relative to the start of acquisition.`);
+    }
+    points.push({x, y});
+  });
+  if (!points.length) throw new Error('Choose a role with at least one measurement row.');
+  return points;
+}
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!loaded || !form.reportValidity()) return;
+  try {
+    const selected = configurations[Number(config.value)];
+    const ticks = selected.divisor === 4 || (selected.divisor === undefined && unit.value === 'ticks');
+    const divisor = selected.divisor ?? (ticks ? positive('rate', 'Enter a positive calibration in ticks per millimetre.') : 1);
+    const points = collectPoints(loaded, selected.origin, divisor);
+    const conversion = ticks ? `${divisor} ticks/mm` : 'millimetres';
+    const role = get('role');
+    const selection = loaded.roleIndex < 0 ? '' : ` · ${role.value === 'all' ? 'all rows confirmed' : role.selectedOptions[0].text}`;
+    const timingSummary = axis.value === 'order' ? '' : timing.value === 'interval'
+      ? ` · ${get('interval').valueAsNumber} s per CSV row`
+      : ` · ${get('column').selectedOptions[0].text} in ${get('timeUnit').selectedOptions[0].text.toLowerCase()}`;
+    const run = {id: nextRun++, name: loaded.name, points,
+      summary: `${selected.origin} mm origin · firmware ${selected.firmware} · ${conversion}${selection}${timingSummary}`};
+    const commonAxis = axis.value;
+    runs.push(run);
+    form.reset();
+    axis.value = commonAxis;
+    loaded = null;
+    updateFields();
+    render();
+    showStatus(`Added ${run.name} with ${points.length} included ${points.length === 1 ? 'measurement' : 'measurements'}.`);
+  } catch (error) {
+    showStatus(error.message, true);
+  }
+});
+
+function runColor(run) { return colors[(run.id - 1) % colors.length]; }
+function render() {
+  legend.replaceChildren();
+  for (const run of runs) {
+    const item = document.createElement('li');
+    const label = document.createElement('strong');
+    label.style.color = runColor(run);
+    label.textContent = `Run ${run.id}`;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = 'Remove';
+    remove.setAttribute('aria-label', `Remove run ${run.id}, ${run.name}`);
+    remove.addEventListener('click', () => {
+      runs.splice(runs.indexOf(run), 1);
+      updateFields();
+      render();
+      showStatus(`Removed run ${run.id}.`);
+      (legend.querySelector('button') ?? axis).focus();
+    });
+    item.append(label, ` · ${run.name} · ${run.summary} · ${run.points.length} plotted`, remove);
+    legend.append(item);
+  }
+  canvas.hidden = !runs.length;
+  get('empty').hidden = runs.length > 0;
+  draw();
+}
+function draw() {
+  if (!runs.length) return;
+  const elapsed = axis.value === 'elapsed';
+  const xTitle = elapsed ? 'Elapsed time (s)' : 'Acquisition order (CSV data row)';
+  canvas.setAttribute('aria-label', `Signed displacement in millimetres by ${xTitle.toLowerCase()}`);
+  const {width, height} = canvas.getBoundingClientRect();
+  if (width < 125) return;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.font = '12px system-ui';
+  ctx.fillStyle = '#172831';
+  const minX = elapsed ? 0 : 1;
+  let maxX = minX;
+  let minY = 0;
+  let maxY = 0;
+  for (const run of runs) {
+    for (const point of run.points) {
+      maxX = Math.max(maxX, point.x);
+      minY = Math.min(minY, point.y);
+      maxY = Math.max(maxY, point.y);
+    }
+  }
+  if (minY === maxY) { minY = -1; maxY = 1; }
+  const magnitude = Math.max(Math.abs(minY), Math.abs(maxY));
+  const lo = minY / magnitude;
+  const hi = maxY / magnitude;
+  const left = 73;
+  const right = width - 26;
+  const top = 34;
+  const bottom = height - 52;
+  const x = value => maxX === minX ? (left + right) / 2 : left + (value - minX) / (maxX - minX) * (right - left);
+  const y = normalized => bottom - (normalized - lo) / (hi - lo) * (bottom - top);
+  const format = value => value === 0 ? '0' : Math.abs(value) < .001 || Math.abs(value) >= 10000 ? value.toExponential(2) : String(Number(value.toPrecision(4)));
+  function line(x1, y1, x2, y2, color) {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+  ctx.textAlign = 'left';
+  ctx.fillText('Signed displacement (mm)', 0, 17);
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= 4; i++) {
+    const value = (1 - i / 4) * lo + i / 4 * hi;
+    line(left, y(value), right, y(value), '#d6e0e5');
+    ctx.fillText(format(value * magnitude), left - 7, y(value) + 4);
+  }
+  line(left, y(0), right, y(0), '#758692');
+  line(left, top, left, bottom, '#758692');
+  line(left, bottom, right, bottom, '#758692');
+  ctx.textAlign = 'center';
+  const divisions = Math.max(1, Math.floor((right - left) / 75));
+  const steps = elapsed && maxX > 0 ? divisions : Math.min(divisions, maxX - minX);
+  for (let i = 0; i <= steps; i++) {
+    let value = steps ? minX + (i / steps) * (maxX - minX) : minX;
+    if (!elapsed) value = Math.round(value);
+    line(x(value), bottom, x(value), bottom + 4, '#758692');
+    ctx.fillText(format(value), x(value), bottom + 18);
+  }
+  ctx.fillText(xTitle, (left + right) / 2, height - 10, right - left + 30);
+  for (const run of runs) {
+    ctx.strokeStyle = runColor(run);
+    ctx.fillStyle = runColor(run);
+    ctx.lineWidth = 2;
+    ctx.setLineDash(dashes[(run.id - 1) % dashes.length]);
+    ctx.beginPath();
+    run.points.forEach((point, i) => {
+      const px = x(point.x);
+      const py = y(point.y / magnitude);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (run.points.length <= 100) {
+      ctx.beginPath();
+      for (const point of run.points) {
+        const px = x(point.x);
+        const py = y(point.y / magnitude);
+        ctx.moveTo(px + 3, py);
+        ctx.arc(px, py, 3, 0, 2 * Math.PI);
+      }
+      ctx.fill();
+    }
+  }
+}
+window.addEventListener('resize', draw);
+updateFields();
+</script>
+</body>
+</html>

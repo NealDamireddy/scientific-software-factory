@@ -10,7 +10,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 
-EXAMPLES = Path(__file__).with_name("tabular")
+EXAMPLES = Path(__file__).resolve().parents[1] / "public" / "examples" / "tabular"
 
 
 def upload(path):
@@ -26,19 +26,25 @@ def create_request(args):
     if args.example:
         entry = next((e for e in read_json(EXAMPLES / "index.json") if e["folder"] == args.example), None)
         if entry is None:
-            raise ValueError("Unknown example. Choose a folder listed in examples/tabular/index.json.")
+            raise ValueError("Unknown example. Choose a folder listed in public/examples/tabular/index.json.")
         folder = EXAMPLES / entry["folder"]
         config = {k: entry[k] for k in ("objective", "unit", "mapping", "range_gate")}
         protocol, csv, certificate = folder / "protocol.md", folder / "readings.csv", folder / "control.json"
     else:
-        if not all((args.config, args.protocol, args.csv, args.control)):
-            raise ValueError("Supply --config, --protocol, --csv and --control, or choose --example.")
+        if not all((args.config, args.csv, args.control)):
+            raise ValueError("Supply --config, --csv and --control, or choose --example.")
         config = read_json(args.config)
         protocol, csv, certificate = args.protocol, args.csv, args.control
+        if not protocol and "research_context" not in config:
+            raise ValueError("Supply --protocol or select research_context in the config.")
     control = read_json(certificate)
+    if getattr(args, "language", None):
+        config["allowed_languages"] = args.language
     if args.request_id:
         config["request_id"] = args.request_id
-    return {**config, "protocol_name": protocol.name, "protocol": upload(protocol), "csv_name": csv.name,
+    if protocol:
+        config.update(protocol_name=protocol.name, protocol=upload(protocol))
+    return {**config, "csv_name": csv.name,
             "csv": upload(csv), "control_expected": control["expected"], "control_tolerance": control["tolerance"]}
 
 
@@ -77,6 +83,7 @@ def main():
     group.add_argument("--example", help="Use a teaching dataset, e.g. caffeine or density")
     group.add_argument("--config", type=Path, help="JSON with objective, mapping, unit and range_gate")
     create.add_argument("--request-id", help="Reuse this UUID for retries of the same upload")
+    create.add_argument("--language", action="append", help="Allowed output language. Repeat in preference order.")
     for flag in ("protocol", "csv", "control"):
         create.add_argument("--" + flag, type=Path)
     for name in ("show", "approve", "run", "control"):

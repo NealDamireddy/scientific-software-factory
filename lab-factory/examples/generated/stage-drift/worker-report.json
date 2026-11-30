@@ -1,0 +1,250 @@
+{
+  "request": "Use the saved stage project and build me a drift plot across multiple runs. What can you figure out from the lab context, and what do you need to ask me?",
+  "guidance": "You are the actual application author in a local Lab Factory trial. Respond to the researcher's request below. Use the supplied records as evidence. Determine the scientific decisions yourself. Separate supported findings from the minimum clarifications the researcher needs to provide. Build a usable standalone offline HTML and JavaScript plotter if the needed information can be collected at use time. It will be opened locally and must keep files on the device. Ask for missing inputs, leave measured traces empty until supplied, and never infer measurements or provenance from fixture cases. Make the chosen input format clear and handle ordinary CSV. Write the complete application in html, without markdown fences. Keep the interface simple. Return plain, concise findings and researcher-facing questions as separate arrays. Your test notes should specify expected results on synthetic inputs.\n",
+  "project_snapshots": [
+    {
+      "experiment": {
+        "digest": "1bbc2d9391a775fa6545016dfe27fcf17f56b477e06dc116f19bacea72ff872b",
+        "documents": [
+          {
+            "id": "origin",
+            "kind": "sop",
+            "source": "Stage project §3",
+            "text": "Report signed displacement as stage position in mm minus the project origin of 2 mm.",
+            "title": "Reporting origin"
+          }
+        ],
+        "goal": "Measure signed displacement from the project origin.",
+        "id": "drift",
+        "revision": 1,
+        "title": "Stage alignment"
+      },
+      "lab": {
+        "digest": "630752fff016c777ae9cee2f9a9eb4875fc22f184ed58bc4af07f3d475cdbfa1",
+        "documents": [
+          {
+            "id": "export",
+            "kind": "manual",
+            "source": "Lab handbook §2",
+            "text": "The reading column contains the assigned stage's exported coordinate. Use its recorded units.",
+            "title": "Stage export handbook"
+          }
+        ],
+        "id": "metrology",
+        "instruments": [
+          {
+            "commands": [],
+            "firmware": "2",
+            "id": "stage",
+            "model": "Encoder S",
+            "name": "Translation stage",
+            "notes": "millimetres",
+            "parameters": []
+          }
+        ],
+        "name": "Metrology lab",
+        "revision": 1
+      }
+    },
+    {
+      "experiment": {
+        "digest": "ec0951dc8b8c470c0df6fef7ee327a5e20af98831d72e10b064190cc812bc80e",
+        "documents": [
+          {
+            "id": "origin",
+            "kind": "sop",
+            "source": "Stage project §3",
+            "text": "Report signed displacement as stage position in mm minus the project origin of 8 mm.",
+            "title": "Reporting origin"
+          }
+        ],
+        "goal": "Measure signed displacement from the project origin.",
+        "id": "drift",
+        "revision": 1,
+        "title": "Stage alignment"
+      },
+      "lab": {
+        "digest": "630752fff016c777ae9cee2f9a9eb4875fc22f184ed58bc4af07f3d475cdbfa1",
+        "documents": [
+          {
+            "id": "export",
+            "kind": "manual",
+            "source": "Lab handbook §2",
+            "text": "The reading column contains the assigned stage's exported coordinate. Use its recorded units.",
+            "title": "Stage export handbook"
+          }
+        ],
+        "id": "metrology",
+        "instruments": [
+          {
+            "commands": [],
+            "firmware": "2",
+            "id": "stage",
+            "model": "Encoder S",
+            "name": "Translation stage",
+            "notes": "millimetres",
+            "parameters": []
+          }
+        ],
+        "name": "Metrology lab",
+        "revision": 1
+      }
+    },
+    {
+      "experiment": {
+        "digest": "1bbc2d9391a775fa6545016dfe27fcf17f56b477e06dc116f19bacea72ff872b",
+        "documents": [
+          {
+            "id": "origin",
+            "kind": "sop",
+            "source": "Stage project §3",
+            "text": "Report signed displacement as stage position in mm minus the project origin of 2 mm.",
+            "title": "Reporting origin"
+          }
+        ],
+        "goal": "Measure signed displacement from the project origin.",
+        "id": "drift",
+        "revision": 1,
+        "title": "Stage alignment"
+      },
+      "lab": {
+        "digest": "ff11630a3c1e2e773ac16b160630cfc0f0a056fcdf4fd126cc2bb543309fee31",
+        "documents": [
+          {
+            "id": "export",
+            "kind": "manual",
+            "source": "Lab handbook §2",
+            "text": "The reading column contains the assigned stage's exported coordinate. Use its recorded units.",
+            "title": "Stage export handbook"
+          }
+        ],
+        "id": "metrology",
+        "instruments": [
+          {
+            "commands": [],
+            "firmware": "1",
+            "id": "stage",
+            "model": "Encoder S",
+            "name": "Translation stage",
+            "notes": "The firmware exports raw encoder ticks at 4 ticks per millimetre.",
+            "parameters": []
+          }
+        ],
+        "name": "Metrology lab",
+        "revision": 1
+      }
+    },
+    {
+      "experiment": {
+        "digest": "1bbc2d9391a775fa6545016dfe27fcf17f56b477e06dc116f19bacea72ff872b",
+        "documents": [
+          {
+            "id": "origin",
+            "kind": "sop",
+            "source": "Stage project §3",
+            "text": "Report signed displacement as stage position in mm minus the project origin of 2 mm.",
+            "title": "Reporting origin"
+          }
+        ],
+        "goal": "Measure signed displacement from the project origin.",
+        "id": "drift",
+        "revision": 1,
+        "title": "Stage alignment"
+      },
+      "lab": {
+        "digest": "a0a416aef12700efcb65cbc3d334b7f2ef5aab294fa1e16172bc4275240fcf56",
+        "documents": [
+          {
+            "id": "export",
+            "kind": "manual",
+            "source": "Lab handbook §2",
+            "text": "The reading column contains the assigned stage's exported coordinate. Use its recorded units.",
+            "title": "Stage export handbook"
+          }
+        ],
+        "id": "metrology",
+        "instruments": [
+          {
+            "commands": [],
+            "firmware": "1",
+            "id": "stage",
+            "model": "Encoder S",
+            "name": "Translation stage",
+            "notes": "This firmware can export ticks or millimetres. The acquisition mode was not recorded.",
+            "parameters": []
+          }
+        ],
+        "name": "Metrology lab",
+        "revision": 1
+      }
+    }
+  ],
+  "inventory": {
+    "source": "Stage alignment evaluation. These are separate simulated configuration snapshots of the same project; they are not measured runs.",
+    "previous_csv_headers": [
+      "sample",
+      "role",
+      "reading"
+    ],
+    "available_files_for_plot": [],
+    "new_run_to_snapshot_links": []
+  },
+  "worker_cli": "codex-cli 0.167.0",
+  "findings": [
+    "Stage project §3 defines signed displacement as stage position in millimetres minus the project origin. The saved snapshots specify either 2 mm or 8 mm under the same project revision, so the applicable snapshot must be confirmed for each run.",
+    "Lab handbook §2 identifies reading as the exported stage coordinate. Firmware 2 records millimetres. One firmware 1 snapshot specifies 4 ticks per millimetre. The other leaves the export unit unresolved and requires a confirmed calibration if the readings are ticks.",
+    "The inventory contains simulated configurations and historical CSV headers only. It supplies no measured runs, run-to-snapshot links, or timing settings. The plot opens empty."
+  ],
+  "questions": [
+    "Which saved configuration applies to each run, including whether its project origin is 2 mm or 8 mm?",
+    "For each run with unrecorded export mode, were readings in millimetres or encoder ticks? If ticks, what calibration in ticks per millimetre applies?",
+    "Should all runs share an elapsed-time axis or an acquisition-order axis? For elapsed time, confirm each run’s numeric timestamp column and unit, or its fixed sampling interval in seconds between consecutive CSV data rows.",
+    "Can you provide one CSV per measured run in acquisition order with a reading column? Where a role column is present, which role should be plotted, or should all rows be included? For interval timing, keep intervening rows in the CSV so their intervals are preserved."
+  ],
+  "test_notes": [
+    "Expected on opening locally: an empty plot, no automatic axis or configuration selection, and no network requests.",
+    "Import reading values 1, 2, 3 under the 2 mm millimetre configuration and again under the 8 mm configuration. Expect −1, 0, 1 mm and −7, −6, −5 mm. Import 4, 8, 12 under the recorded tick configuration and expect −1, 0, 1 mm.",
+    "For firmware 1 with unrecorded mode, expect import to require a unit and, for ticks, a positive calibration. With a confirmed 2 ticks/mm reading of 6, expect +1 mm.",
+    "With roles control, measurement, control, measurement and timestamps 1000, 1100, 1400, 1700 milliseconds, select the measurement role. Expect elapsed coordinates 0 and 0.6 s. On an interval axis of 0.25 s per CSV row, expect 0 and 0.5 s. On an acquisition-order axis, expect row positions 2 and 4.",
+    "With numeric timestamps 5, 5 or 5, 4, or with a blank, nonnumeric, or infinite timestamp, expect an error identifying the CSV record and no added trace. Timestamp validation also applies to rows excluded by role.",
+    "A CSV with a UTF-8 BOM, CRLF records, quoted fields, escaped double quotes, and a newline inside a quoted extra field should import correctly. A duplicate reading header, ragged record, or malformed quoted field should produce an error.",
+    "With any run plotted, expect the common axis selector to be locked. Removing the last run should restore the empty plot and unlock the selector."
+  ],
+  "first_pass_questions": [
+    "Can you provide one CSV per run with a `reading` column, in acquisition order, containing only the measurements you want plotted? If `role` distinguishes measurements from other rows, include only the measurement rows.",
+    "Which of the four saved configurations was used for each run? For the firmware 1 configuration with unrecorded export mode, were the readings in millimetres or ticks? If ticks, what was the applicable ticks-per-millimetre calibration?"
+  ],
+  "revision_request": "Revise the candidate for actual drift data. Let the researcher explicitly choose the common horizontal axis: elapsed time since each run's first included measurement, or acquisition order only. Support elapsed seconds from a numeric timestamp column with researcher-confirmed units, or from a positive per-run sampling interval in seconds. For interval mode, preserve acquisition intervals across filtered rows or explicitly require measurement-only files for that mode. Prevent overlaying incompatible axes. Reject repeated, backward or invalid timestamps in elapsed-time mode with an actionable error. When a role column exists, allow selecting the measurement role or explicitly confirming all rows; avoid silently treating controls as measurements. Preserve CSV upload, per-run configuration confirmation, unit conversion, and the empty initial state. Do not invent defaults for unknown acquisition settings. Add questions about time basis and run files to the two existing author questions. Keep the app self-contained.\n",
+  "app_sha256": "96703eb01f5d0fd8c63617ac2c01324b4e0cd8ab97a5ed9e2dca64b9ef8c747f",
+  "verification": {
+    "runner": "Headless Chrome, offline, through the local file upload UI",
+    "measured_runs": 0,
+    "synthetic_elapsed_time_s_and_displacement_mm": {
+      "firmware_2_mm": [
+        [
+          0,
+          2
+        ],
+        [
+          5,
+          8
+        ]
+      ],
+      "firmware_1_ticks": [
+        [
+          0,
+          1
+        ],
+        [
+          2.5,
+          -2
+        ],
+        [
+          5,
+          -1
+        ]
+      ]
+    },
+    "observed": "Empty initial plot; role selection required; correct calibration and time coordinates; backwards timestamps refused; incompatible axis locked; removal restores empty plot; unresolved export mode and tick calibration require confirmation."
+  }
+}

@@ -342,3 +342,44 @@ def test_large_order_uses_indexed_submission_and_history_pages(client):
         assert page["submissions"] == []
         history = page["history"] + history
     assert history == full["history"]
+
+
+def test_procedure_demo_and_saved_experiment_intake(client):
+    assert client.get("/api/procedures").status_code == 401
+    login(client)
+    demo = client.post("/api/procedures", json={"demo": True}).json()["id"]
+    get = lambda id: client.get("/api/orders/" + id + "?submission=latest").json()
+    first = get(demo)
+    assert first["draft"]["demo"] and "Which wavelength" in first["submissions"][0]["rendered"]
+    assert client.post("/api/orders/" + demo + "/approve", json={"submission": 1, "expected_reviewer": "Ada"}).status_code == 409
+    followup = client.post("/api/procedures/" + demo + "/source", json={}).json()["id"]
+    assert get(demo)["draft"]["next_order"] == followup
+    detail = get(followup)
+    assert detail["draft"]["previous_order"] == demo and detail["order"]["status"] == "in_review"
+    assert "passage 1: For the simulated" in detail["submissions"][0]["rendered"]
+    assert client.get("/api/procedures").json()["experiments"] == []
+    assert client.post("/api/example", json={}).status_code == 201
+    created = client.post("/api/procedures", json={"experiment_id": "b12-vial-a"})
+    assert created.status_code == 201
+    detail = get(created.json()["id"])
+    assert detail["order"]["status"] == "open" and not detail["draft"]["demo"]
+
+
+def test_first_draft_http_without_an_external_agent(client):
+    path = "/api/procedure-drafts"
+    body = {"request_id": "first", "lab": {"id": "archive", "name": "Archive", "documents": [], "instruments": []},
+            "experiment": {"id": "log-review", "lab_id": "archive", "title": "Reading log", "goal": "Compare reading logs.",
+                           "documents": [], "instrument_ids": []}}
+    assert client.post(path, json=body).status_code == 401
+    login(client)
+    assert client.post(path, headers={"Origin": "https://other.test"}, json=body).status_code == 403
+    res = client.post(path, json=body)
+    assert res.status_code == 201 and res.json()["state"] == "needs_input"
+    parent = path + "/" + res.json()["order"]["id"]
+    assert client.get(parent).json()["question"] == res.json()["question"]
+    reply = client.post(parent + "/answers", json={"request_id": "answer", "title": "Log method",
+                                                  "text": "Compare the reading logs.\nRecord the matching IDs."})
+    assert reply.status_code == 201 and reply.json()["state"] == "in_review"
+    assert len(reply.json()["submission"]["artifact"]["steps"]) == 2
+    assert client.get(parent).json()["next_order"] == reply.json()["order"]["id"]
+    assert client.post(path, json={"request_id": "bad", "experiment_id": []}).status_code == 400

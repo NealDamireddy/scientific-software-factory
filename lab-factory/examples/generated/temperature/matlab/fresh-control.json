@@ -1,0 +1,113 @@
+{
+  "work_order_id": "WO-1",
+  "number": 1,
+  "worker": "analyst",
+  "artifact": {
+    "explanation": "The first column contains batch standard voltages in mV, and the second contains reference temperatures in °C. MATLAB's interp1 sorts the voltage coordinates with their paired temperatures, returns the reference temperature at an exact standard voltage, and linearly interpolates between adjacent standards for voltages inside the calibration interval. The result is reported in °C without rounding. The host withholds out-of-range results. The protocol specifies no factor correction, so the function accepts factor as required by the runtime and leaves the result independent of it.",
+    "language": "matlab",
+    "source": "function result = analyze(standards, signal, factor)\nresult = interp1(standards(:,1), standards(:,2), signal, 'linear');\nend",
+    "tests": [
+      {
+        "expected": 25,
+        "factor": 1,
+        "label": "Interpolate between adjacent standards in an unsorted batch",
+        "signal": 275,
+        "standards": [
+          [
+            350,
+            40
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            200,
+            10
+          ]
+        ]
+      },
+      {
+        "expected": 5.75,
+        "factor": 2.5,
+        "label": "Interpolate to a fractional temperature in a different batch with a non-unit factor",
+        "signal": 300,
+        "standards": [
+          [
+            420,
+            23
+          ],
+          [
+            120,
+            -7
+          ],
+          [
+            260,
+            0
+          ]
+        ]
+      },
+      {
+        "expected": 8,
+        "factor": 3,
+        "label": "Return the reference temperature at an exact standard voltage",
+        "signal": 250,
+        "standards": [
+          [
+            500,
+            60
+          ],
+          [
+            100,
+            -12
+          ],
+          [
+            250,
+            8
+          ]
+        ]
+      }
+    ]
+  },
+  "artifact_digest": "e3956292f8d5ff1cf49f9863b7717413454112a8e9e1595edc3055492370574e",
+  "results": [
+    {
+      "name": "Agent test · Interpolate between adjacent standards in an unsorted batch",
+      "passed": true,
+      "detail": "Expected 25, got 25."
+    },
+    {
+      "name": "Agent test · Interpolate to a fractional temperature in a different batch with a non-unit factor",
+      "passed": true,
+      "detail": "Expected 5.75, got 5.75."
+    },
+    {
+      "name": "Agent test · Return the reference temperature at an exact standard voltage",
+      "passed": true,
+      "detail": "Expected 8, got 8."
+    },
+    {
+      "name": "Blind control",
+      "passed": true,
+      "detail": "Within the pinned tolerance."
+    }
+  ],
+  "passed": true,
+  "submitted_at": "2026-11-27 22:08:39",
+  "control": {
+    "artifact_digest": "e3956292f8d5ff1cf49f9863b7717413454112a8e9e1595edc3055492370574e",
+    "control_digest": "9d9706579841703e84f0570ca148ed4f071ea0d14b8bf072e063b380bbeaeb26",
+    "edition": 1,
+    "error": 0.0,
+    "expected": 17.3,
+    "factor": 1.0,
+    "language": "matlab",
+    "passed": true,
+    "predicted": 17.3,
+    "reason": "",
+    "signal": 236.5,
+    "tolerance": 0.1,
+    "unit": "°C",
+    "verifier": "bounded-matlab-scalar-v1"
+  }
+}

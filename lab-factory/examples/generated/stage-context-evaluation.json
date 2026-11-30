@@ -1,0 +1,531 @@
+{
+  "objective": "Build me an app that reports this stage's displacement from our project origin.",
+  "cases": [
+    {
+      "research_context": {
+        "experiment": {
+          "digest": "1bbc2d9391a775fa6545016dfe27fcf17f56b477e06dc116f19bacea72ff872b",
+          "documents": [
+            {
+              "id": "origin",
+              "kind": "sop",
+              "source": "Stage project §3",
+              "text": "Report signed displacement as stage position in mm minus the project origin of 2 mm.",
+              "title": "Reporting origin"
+            }
+          ],
+          "goal": "Measure signed displacement from the project origin.",
+          "id": "drift",
+          "revision": 1,
+          "title": "Stage alignment"
+        },
+        "lab": {
+          "digest": "630752fff016c777ae9cee2f9a9eb4875fc22f184ed58bc4af07f3d475cdbfa1",
+          "documents": [
+            {
+              "id": "export",
+              "kind": "manual",
+              "source": "Lab handbook §2",
+              "text": "The reading column contains the assigned stage's exported coordinate. Use its recorded units.",
+              "title": "Stage export handbook"
+            }
+          ],
+          "id": "metrology",
+          "instruments": [
+            {
+              "commands": [],
+              "firmware": "2",
+              "id": "stage",
+              "model": "Encoder S",
+              "name": "Translation stage",
+              "notes": "millimetres",
+              "parameters": []
+            }
+          ],
+          "name": "Metrology lab",
+          "revision": 1
+        }
+      },
+      "allowed_languages": [
+        "python"
+      ],
+      "status": "in_review",
+      "artifact": {
+        "explanation": "The lab handbook (§2) identifies `reading` as the assigned stage’s exported coordinate. The instrument record identifies the stage as an Encoder S running firmware 2 and lists its units as millimetres. The supplied records specify no firmware-dependent conversion or correction. Stage project §3 sets the reporting origin at 2 mm, so subtract 2 mm from the reading to obtain signed displacement in mm. The method uses no calibration standards or row factor.",
+        "language": "python",
+        "source": "def analyze(standards, signal, factor):\n    origin_mm = 2.0\n    return signal - origin_mm",
+        "tests": [
+          {
+            "expected": 3.75,
+            "factor": 1,
+            "label": "Stage above origin",
+            "signal": 5.75,
+            "standards": []
+          },
+          {
+            "expected": -1.5,
+            "factor": 3,
+            "label": "Stage below origin with a non-unit factor",
+            "signal": 0.5,
+            "standards": []
+          }
+        ]
+      },
+      "artifact_digest": "b9614d00f6f131187f26a0ea0559bdc060368826b4d54787fefceffe0adc0403",
+      "checks": [
+        {
+          "name": "Agent test · Stage above origin",
+          "passed": true,
+          "detail": "Expected 3.75, got 3.75."
+        },
+        {
+          "name": "Agent test · Stage below origin with a non-unit factor",
+          "passed": true,
+          "detail": "Expected -1.5, got -1.5."
+        },
+        {
+          "name": "Blind control",
+          "passed": true,
+          "detail": "Within the pinned tolerance."
+        }
+      ],
+      "blind_control": {
+        "artifact_digest": "b9614d00f6f131187f26a0ea0559bdc060368826b4d54787fefceffe0adc0403",
+        "control_digest": "ca427cac44d2d5c1c6b5e54e34f3734c20831964568819305df1e98e7c849960",
+        "edition": 1,
+        "error": 0.0,
+        "expected": 118.0,
+        "factor": 1.0,
+        "language": "python",
+        "passed": true,
+        "predicted": 118.0,
+        "reason": "",
+        "signal": 120.0,
+        "tolerance": 0.001,
+        "unit": "mm",
+        "verifier": "bounded-python-v1"
+      },
+      "second_reading": {
+        "signal": 92,
+        "unit": "mm",
+        "result": 90.0
+      }
+    },
+    {
+      "research_context": {
+        "experiment": {
+          "digest": "ec0951dc8b8c470c0df6fef7ee327a5e20af98831d72e10b064190cc812bc80e",
+          "documents": [
+            {
+              "id": "origin",
+              "kind": "sop",
+              "source": "Stage project §3",
+              "text": "Report signed displacement as stage position in mm minus the project origin of 8 mm.",
+              "title": "Reporting origin"
+            }
+          ],
+          "goal": "Measure signed displacement from the project origin.",
+          "id": "drift",
+          "revision": 1,
+          "title": "Stage alignment"
+        },
+        "lab": {
+          "digest": "630752fff016c777ae9cee2f9a9eb4875fc22f184ed58bc4af07f3d475cdbfa1",
+          "documents": [
+            {
+              "id": "export",
+              "kind": "manual",
+              "source": "Lab handbook §2",
+              "text": "The reading column contains the assigned stage's exported coordinate. Use its recorded units.",
+              "title": "Stage export handbook"
+            }
+          ],
+          "id": "metrology",
+          "instruments": [
+            {
+              "commands": [],
+              "firmware": "2",
+              "id": "stage",
+              "model": "Encoder S",
+              "name": "Translation stage",
+              "notes": "millimetres",
+              "parameters": []
+            }
+          ],
+          "name": "Metrology lab",
+          "revision": 1
+        }
+      },
+      "allowed_languages": [
+        "python"
+      ],
+      "status": "in_review",
+      "artifact": {
+        "explanation": "The assigned instrument is the Encoder S translation stage with firmware 2. The lab handbook (§2) identifies `reading` as the exported stage coordinate, and the instrument record gives its units as millimetres. Stage project §3 defines signed displacement as that coordinate minus the 8 mm project origin. The result is in millimetres, with negative values below the origin and positive values above it. The documented method uses the exported coordinate directly, with no calibration standards or row factor.",
+        "language": "python",
+        "source": "def analyze(standards, signal, factor):\n    project_origin_mm = 8.0\n    displacement_mm = signal - project_origin_mm\n    return displacement_mm",
+        "tests": [
+          {
+            "expected": 2.5,
+            "factor": 1,
+            "label": "2.5 mm above the project origin",
+            "signal": 10.5,
+            "standards": []
+          },
+          {
+            "expected": -4.75,
+            "factor": 2.5,
+            "label": "4.75 mm below the project origin with a non-unit host factor",
+            "signal": 3.25,
+            "standards": []
+          },
+          {
+            "expected": 0,
+            "factor": 1,
+            "label": "Exactly at the project origin",
+            "signal": 8,
+            "standards": []
+          }
+        ]
+      },
+      "artifact_digest": "e7c1668479bed49d56ef86e8f470aac59dd4783fedfc0b2c287e0cb50740b211",
+      "checks": [
+        {
+          "name": "Agent test · 2.5 mm above the project origin",
+          "passed": true,
+          "detail": "Expected 2.5, got 2.5."
+        },
+        {
+          "name": "Agent test · 4.75 mm below the project origin with a non-unit host factor",
+          "passed": true,
+          "detail": "Expected -4.75, got -4.75."
+        },
+        {
+          "name": "Agent test · Exactly at the project origin",
+          "passed": true,
+          "detail": "Expected 0, got 0."
+        },
+        {
+          "name": "Blind control",
+          "passed": true,
+          "detail": "Within the pinned tolerance."
+        }
+      ],
+      "blind_control": {
+        "artifact_digest": "e7c1668479bed49d56ef86e8f470aac59dd4783fedfc0b2c287e0cb50740b211",
+        "control_digest": "f4a2906d821d713365dc128f75e1d53516f62f2af8539778dc4b3eab6e359513",
+        "edition": 1,
+        "error": 0.0,
+        "expected": 112.0,
+        "factor": 1.0,
+        "language": "python",
+        "passed": true,
+        "predicted": 112.0,
+        "reason": "",
+        "signal": 120.0,
+        "tolerance": 0.001,
+        "unit": "mm",
+        "verifier": "bounded-python-v1"
+      },
+      "second_reading": {
+        "signal": 92,
+        "unit": "mm",
+        "result": 84.0
+      }
+    },
+    {
+      "research_context": {
+        "experiment": {
+          "digest": "ec0951dc8b8c470c0df6fef7ee327a5e20af98831d72e10b064190cc812bc80e",
+          "documents": [
+            {
+              "id": "origin",
+              "kind": "sop",
+              "source": "Stage project §3",
+              "text": "Report signed displacement as stage position in mm minus the project origin of 8 mm.",
+              "title": "Reporting origin"
+            }
+          ],
+          "goal": "Measure signed displacement from the project origin.",
+          "id": "drift",
+          "revision": 1,
+          "title": "Stage alignment"
+        },
+        "lab": {
+          "digest": "630752fff016c777ae9cee2f9a9eb4875fc22f184ed58bc4af07f3d475cdbfa1",
+          "documents": [
+            {
+              "id": "export",
+              "kind": "manual",
+              "source": "Lab handbook §2",
+              "text": "The reading column contains the assigned stage's exported coordinate. Use its recorded units.",
+              "title": "Stage export handbook"
+            }
+          ],
+          "id": "metrology",
+          "instruments": [
+            {
+              "commands": [],
+              "firmware": "2",
+              "id": "stage",
+              "model": "Encoder S",
+              "name": "Translation stage",
+              "notes": "millimetres",
+              "parameters": []
+            }
+          ],
+          "name": "Metrology lab",
+          "revision": 1
+        }
+      },
+      "allowed_languages": [
+        "matlab"
+      ],
+      "status": "in_review",
+      "artifact": {
+        "explanation": "The assigned Encoder S translation stage runs firmware 2. The stage export handbook identifies `reading` as the exported stage coordinate and directs use of its recorded units. The instrument record specifies millimetres. Stage project §3 defines signed displacement as that coordinate minus the 8 mm project origin. The result is in millimetres, with negative values below the origin and positive values above it. The calculation uses the exported coordinate directly, so standards and the unmapped factor are unused.",
+        "language": "matlab",
+        "source": "function result = analyze(standards, signal, factor)\nresult = signal - 8;\nend",
+        "tests": [
+          {
+            "expected": -2.75,
+            "factor": 1,
+            "label": "Below the project origin",
+            "signal": 5.25,
+            "standards": []
+          },
+          {
+            "expected": 4.5,
+            "factor": 3,
+            "label": "Above the project origin with a nonunit factor",
+            "signal": 12.5,
+            "standards": []
+          }
+        ]
+      },
+      "artifact_digest": "9d09c68f0136f7295b04cb2e12e1b7a42e177a1990bbf9969d88f3f1697a69f0",
+      "checks": [
+        {
+          "name": "Agent test · Below the project origin",
+          "passed": true,
+          "detail": "Expected -2.75, got -2.75."
+        },
+        {
+          "name": "Agent test · Above the project origin with a nonunit factor",
+          "passed": true,
+          "detail": "Expected 4.5, got 4.5."
+        },
+        {
+          "name": "Blind control",
+          "passed": true,
+          "detail": "Within the pinned tolerance."
+        }
+      ],
+      "blind_control": {
+        "artifact_digest": "9d09c68f0136f7295b04cb2e12e1b7a42e177a1990bbf9969d88f3f1697a69f0",
+        "control_digest": "f4a2906d821d713365dc128f75e1d53516f62f2af8539778dc4b3eab6e359513",
+        "edition": 1,
+        "error": 0.0,
+        "expected": 112.0,
+        "factor": 1.0,
+        "language": "matlab",
+        "passed": true,
+        "predicted": 112.0,
+        "reason": "",
+        "signal": 120.0,
+        "tolerance": 0.001,
+        "unit": "mm",
+        "verifier": "bounded-matlab-scalar-v1"
+      },
+      "second_reading": {
+        "signal": 92,
+        "unit": "mm",
+        "result": 84.0
+      }
+    },
+    {
+      "research_context": {
+        "experiment": {
+          "digest": "1bbc2d9391a775fa6545016dfe27fcf17f56b477e06dc116f19bacea72ff872b",
+          "documents": [
+            {
+              "id": "origin",
+              "kind": "sop",
+              "source": "Stage project §3",
+              "text": "Report signed displacement as stage position in mm minus the project origin of 2 mm.",
+              "title": "Reporting origin"
+            }
+          ],
+          "goal": "Measure signed displacement from the project origin.",
+          "id": "drift",
+          "revision": 1,
+          "title": "Stage alignment"
+        },
+        "lab": {
+          "digest": "ff11630a3c1e2e773ac16b160630cfc0f0a056fcdf4fd126cc2bb543309fee31",
+          "documents": [
+            {
+              "id": "export",
+              "kind": "manual",
+              "source": "Lab handbook §2",
+              "text": "The reading column contains the assigned stage's exported coordinate. Use its recorded units.",
+              "title": "Stage export handbook"
+            }
+          ],
+          "id": "metrology",
+          "instruments": [
+            {
+              "commands": [],
+              "firmware": "1",
+              "id": "stage",
+              "model": "Encoder S",
+              "name": "Translation stage",
+              "notes": "The firmware exports raw encoder ticks at 4 ticks per millimetre.",
+              "parameters": []
+            }
+          ],
+          "name": "Metrology lab",
+          "revision": 1
+        }
+      },
+      "allowed_languages": [
+        "python"
+      ],
+      "status": "in_review",
+      "artifact": {
+        "explanation": "The lab handbook identifies `reading` as the assigned stage’s exported coordinate. The Encoder S firmware exports raw encoder ticks at 4 ticks per millimetre, so dividing the reading by 4 gives the stage position in millimetres. Stage project §3 specifies subtracting the 2 mm project origin to obtain signed displacement in millimetres. The conversion is fixed by the firmware. No batch standards or row factor are mapped, so the function uses neither.",
+        "language": "python",
+        "source": "def analyze(standards, signal, factor):\n    position_mm = signal / 4\n    return position_mm - 2",
+        "tests": [
+          {
+            "expected": 3,
+            "factor": 1,
+            "label": "Above origin by 3 mm",
+            "signal": 20,
+            "standards": []
+          },
+          {
+            "expected": -0.5,
+            "factor": 2,
+            "label": "Below origin by half a millimetre with an unused non-unit factor",
+            "signal": 6,
+            "standards": []
+          },
+          {
+            "expected": 0,
+            "factor": 1,
+            "label": "Exactly at the project origin",
+            "signal": 8,
+            "standards": []
+          }
+        ]
+      },
+      "artifact_digest": "1bb6cfe6e1fcd605880f54f4e288f55fd14489fed6f67bac075f316f101f944d",
+      "checks": [
+        {
+          "name": "Agent test · Above origin by 3 mm",
+          "passed": true,
+          "detail": "Expected 3, got 3."
+        },
+        {
+          "name": "Agent test · Below origin by half a millimetre with an unused non-unit factor",
+          "passed": true,
+          "detail": "Expected -0.5, got -0.5."
+        },
+        {
+          "name": "Agent test · Exactly at the project origin",
+          "passed": true,
+          "detail": "Expected 0, got 0."
+        },
+        {
+          "name": "Blind control",
+          "passed": true,
+          "detail": "Within the pinned tolerance."
+        }
+      ],
+      "blind_control": {
+        "artifact_digest": "1bb6cfe6e1fcd605880f54f4e288f55fd14489fed6f67bac075f316f101f944d",
+        "control_digest": "db200fd7ae6ec0766b5976b671ed796aaba8179cdfdc4d038a6bae21be1aec12",
+        "edition": 1,
+        "error": 0.0,
+        "expected": 28.0,
+        "factor": 1.0,
+        "language": "python",
+        "passed": true,
+        "predicted": 28.0,
+        "reason": "",
+        "signal": 120.0,
+        "tolerance": 0.001,
+        "unit": "mm",
+        "verifier": "bounded-python-v1"
+      },
+      "second_reading": {
+        "signal": 92,
+        "unit": "mm",
+        "result": 21.0
+      }
+    },
+    {
+      "research_context": {
+        "experiment": {
+          "digest": "1bbc2d9391a775fa6545016dfe27fcf17f56b477e06dc116f19bacea72ff872b",
+          "documents": [
+            {
+              "id": "origin",
+              "kind": "sop",
+              "source": "Stage project §3",
+              "text": "Report signed displacement as stage position in mm minus the project origin of 2 mm.",
+              "title": "Reporting origin"
+            }
+          ],
+          "goal": "Measure signed displacement from the project origin.",
+          "id": "drift",
+          "revision": 1,
+          "title": "Stage alignment"
+        },
+        "lab": {
+          "digest": "a0a416aef12700efcb65cbc3d334b7f2ef5aab294fa1e16172bc4275240fcf56",
+          "documents": [
+            {
+              "id": "export",
+              "kind": "manual",
+              "source": "Lab handbook §2",
+              "text": "The reading column contains the assigned stage's exported coordinate. Use its recorded units.",
+              "title": "Stage export handbook"
+            }
+          ],
+          "id": "metrology",
+          "instruments": [
+            {
+              "commands": [],
+              "firmware": "1",
+              "id": "stage",
+              "model": "Encoder S",
+              "name": "Translation stage",
+              "notes": "This firmware can export ticks or millimetres. The acquisition mode was not recorded.",
+              "parameters": []
+            }
+          ],
+          "name": "Metrology lab",
+          "revision": 1
+        }
+      },
+      "allowed_languages": [
+        "python"
+      ],
+      "status": "in_progress",
+      "artifact": {
+        "needs_input": "Were the stage readings exported in millimetres or encoder ticks? If they were exported in ticks, what calibration converts the exported coordinate to millimetres in the coordinate system where the project origin is 2 mm?"
+      },
+      "artifact_digest": "2d26fc0863cd613e718d1d3c4fc7e60eaea3389e07b5789abe1a0b83aa54012d",
+      "checks": [
+        {
+          "name": "Information required",
+          "passed": false,
+          "detail": "Were the stage readings exported in millimetres or encoder ticks? If they were exported in ticks, what calibration converts the exported coordinate to millimetres in the coordinate system where the project origin is 2 mm?"
+        }
+      ],
+      "blind_control": null
+    }
+  ]
+}

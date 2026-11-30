@@ -6,7 +6,8 @@ const statuses = {open: "Open", in_progress: "In progress", in_review: "In revie
 const kinds = {run_plan: "Run plan", procedure: "Procedure", analysis_app: "B12 analysis app"};
 const honeyGuide = {instrument: "hanna-hi96800", q: "Measure honey moisture"};
 const isHoneyOrder = order => order.kind === "analysis_app" && order.experiment_id === "honey-moisture-sim-v1";
-const artifactName = order => isHoneyOrder(order) ? "Honey moisture analysis" : kinds[order.kind] || order.kind;
+const isTabularOrder = order => order.kind === "analysis_app" && order.experiment_id.startsWith("tabular-");
+const artifactName = order => isTabularOrder(order) ? "Tabular analysis" : isHoneyOrder(order) ? "Honey moisture analysis" : kinds[order.kind] || order.kind;
 let reviewer = null;
 let agentNames = [];
 let generation = 0;
@@ -171,9 +172,14 @@ function openOrder(id) {
   else location.hash = hash;
 }
 
+function latestOrder(id) {
+  return api("orders/" + encodeURIComponent(id) + "?submission=latest");
+}
+
 function showOrders(orders) {
   const mainHeading = heading("Work orders", refreshButton(),
-    button("Create order", "primary", () => openForm(byId("create-dialog"))));
+    analysisLink("New analysis", "#analysis/new"),
+    button("New procedure or run plan", "primary", () => openForm(byId("create-dialog"))));
   const summary = element("dl", undefined, "stats");
   for (const [key, label] of Object.entries(statuses)) {
     definition(summary, label, orders.filter((order) => order.status === key).length, "stat");
@@ -232,6 +238,7 @@ function openDecision(kind, order, submission) {
   byId("decision-submit").textContent = approve ? "Approve and release" : "Reject and reopen";
   byId("decision-submit").className = approve ? "primary" : "danger";
   openForm(byId("decision-dialog"));
+  if (!approve && isTabularOrder(order)) byId("decision-summary").textContent = "Reopen " + order.id + " submission " + submission.number + " as " + reviewer + ". Keep blind control values out of feedback for the worker.";
 }
 
 function honeySubmission(artifact, brief) {
@@ -308,7 +315,9 @@ function submissionView(order, submission, latest, brief) {
     section.append(head);
   }
   const body = element("div", undefined, "details-content");
-  if (isHoneyOrder(order)) {
+  if (isTabularOrder(order)) {
+    body.append(tabularSubmission(submission));
+  } else if (isHoneyOrder(order)) {
     body.append(honeySubmission(submission.artifact, brief));
   } else if (order.kind === "analysis_app") {
     const source = element("pre", undefined, "analysis-source");
@@ -316,6 +325,15 @@ function submissionView(order, submission, latest, brief) {
     body.append(element("h3", "Agent’s Python source"), source);
   } else {
     body.append(element("h3", "Submitted artifact"), element("pre", submission.rendered, "rendered"));
+  }
+  if (submission.source_passages?.length) {
+    const sources = element("details");
+    sources.append(element("summary", "Read the cited passages in context"));
+    for (const passage of submission.source_passages) {
+      sources.append(element("h4", passage.title + " · passage " + passage.passage),
+        element("p", passage.source, "muted"), element("blockquote", passage.text));
+    }
+    body.append(sources);
   }
   body.append(element("p", "Artifact SHA-256", "field-caption"), element("p", submission.artifact_digest, "digest mono"));
   body.append(element("h3", order.kind === "analysis_app" ? "Factory verification" : "Recorded checks"));
@@ -340,9 +358,10 @@ function submissionView(order, submission, latest, brief) {
 function showOrder(data, assay) {
   const {order, submissions, history, reference_brief: brief} = data;
   const honey = isHoneyOrder(order);
+  const tabular = isTabularOrder(order);
   const back = element("div", undefined, "nav-back");
-  const link = element("a", honey ? "← Honey moisture" : brief ? "← Reference library" : assay ? "← B12 analysis" : "← Work orders");
-  link.href = honey ? "#honey" : brief ? "#references?" + new URLSearchParams({instrument: brief.instrument.id, q: brief.query}) :
+  const link = element("a", data.draft ? "← Procedure drafting" : tabular ? "← Analysis workspace" : honey ? "← Honey moisture" : brief ? "← Reference library" : assay ? "← B12 analysis" : "← Work orders");
+  link.href = data.draft ? "#procedures" : tabular ? "#analysis" : honey ? "#honey" : brief ? "#references?" + new URLSearchParams({instrument: brief.instrument.id, q: brief.query}) :
     assay ? "#b12" : "#orders";
   back.append(link);
   const statusLine = element("div", undefined, "order-title");
@@ -353,6 +372,8 @@ function showOrder(data, assay) {
   definition(meta, "Lab", order.lab_id + " · revision " + order.lab_revision);
   definition(meta, "Worker", order.worker || "Unclaimed");
   workspace.replaceChildren(back, statusLine, heading(order.objective, refreshButton()), meta);
+  if (data.draft) showDraftSource(data);
+  if (tabular) renderTabularOrder(data);
   if (brief && !honey) workspace.append(referenceBrief(brief));
   if (honey && order.status === "released") {
     workspace.append(honeyReadingEntry(order));
@@ -364,9 +385,9 @@ function showOrder(data, assay) {
   const sorted = submissions.slice().sort((a,b) => b.number - a.number);
   if (!sorted.length) {
     const empty = panel("Submissions");
-    empty.append(element("p", order.status === "open"
+    empty.append(element("p", tabular ? (order.status === "open" ? "Queued for a coding worker. This page updates when the worker claims the order." : "The worker has claimed the order and is preparing a submission.") : order.status === "open"
       ? "This order is open for an agent to claim." : "Waiting for the claiming agent to submit an artifact.", "empty"));
-    if (assay || honey) {
+    if (assay || honey || data.draft) {
       const connect = element("a", "Connect a coding agent");
       connect.href = "#agents";
       const connection = element("div", undefined, "details-content");
@@ -461,8 +482,14 @@ function showAnalysisOrders(data, tab) {
   const intro = honey
     ? "Open an order to review the agent’s calculation and its tests. Once you approve a submission, enter two simulated Hanna HI96800 readings to estimate grams of water per 100 grams of honey."
     : "Start a fresh review of the agent-written Python, or reopen an existing order. Each new example tests the source again before you approve it and calculate a concentration from simulated readings.";
+  const description = element("p", intro, "assay-intro");
+  if (!honey) {
+    const archive = element("a", "View the recorded EVOLVE dilution experiment");
+    archive.href = "/evolve/b12/";
+    description.append(" ", archive, ".");
+  }
   workspace.replaceChildren(heading(honey ? "Honey moisture analysis" : "Vitamin B12 analysis", references, refreshButton(), create),
-    element("p", intro, "assay-intro"), list);
+    description, list);
 }
 
 const sourceTypes = {manual: "Instrument manuals", procedure: "Published procedures", paper: "Research papers"};
@@ -729,7 +756,7 @@ function showReferenceLibrary(catalog, initial) {
         experimentSelect.disabled = true;
         for (const check of results.querySelectorAll("input")) check.disabled = true;
         try {
-          const order = await post("references/orders", {instrument: data.instrument.id, q: data.query,
+          const order = await post("procedures/references", {instrument: data.instrument.id, q: data.query,
             catalog_digest: data.catalog_digest, selections: Array.from(selected, ([id, digest]) => ({id, digest}))});
           if (generation === page && request === revision) openOrder(order.id);
         } catch (error) {
@@ -1047,7 +1074,7 @@ async function navigate() {
   const hash = location.hash.slice(1);
   const route = hash.split("?")[0];
   const isOrder = hash.startsWith("order/");
-  const tab = ["context","agents","b12","honey","references"].includes(route) ? route : "orders";
+  const tab = route.startsWith("analysis/") ? "analysis" : ["context","agents","b12","honey","references","analysis","procedures"].includes(route) ? route : "orders";
   function selectTab(active) {
     for (const link of byId("nav").querySelectorAll("a")) {
       if (link.dataset.tab === active) link.setAttribute("aria-current", "page");
@@ -1056,25 +1083,50 @@ async function navigate() {
   }
   selectTab(tab);
   notify("");
-  const page = {orders:"Work orders",context:"Lab context",agents:"Agent access",b12:"Vitamin B12 analysis",honey:"Honey moisture analysis",references:"Reference library"}[tab];
+  const page = {procedures:"Procedure drafting",orders:"Work orders",context:"Lab context",agents:"Agent access",b12:"Vitamin B12 analysis",honey:"Honey moisture analysis",analysis:"Analysis workspace",references:"Reference library"}[tab];
   document.title = page + " · Lab Factory";
   workspace.setAttribute("aria-busy","true");
   try {
     if (isOrder || tab === "orders") {
       workspace.replaceChildren(element("p", "Loading work orders…", "muted"));
       const id = isOrder ? decodeURIComponent(hash.slice(6)) : "";
-      const data = await api(isOrder ? "orders/" + encodeURIComponent(id) + "?submission=latest" : "orders");
+      const data = isOrder ? await latestOrder(id) : await api("orders");
       if (generation !== request) return;
       if (isOrder) {
+        if (isTabularOrder(data.order)) {
+          selectTab("analysis");
+          showTabularOrder(data, request);
+          document.title = id + " · Lab Factory";
+          return;
+        }
         const honey = isHoneyOrder(data.order);
         const assay = data.order.kind === "analysis_app" && !honey ? await api("b12/orders/" + encodeURIComponent(id) + "/readings") : null;
         if (generation !== request) return;
-        if (honey) selectTab("honey");
+        if (data.draft) selectTab("procedures");
+        else if (honey) selectTab("honey");
         else if (assay) selectTab("b12");
         else if (data.reference_brief) selectTab("references");
         showOrder(data, assay); document.title = data.order.id + " · Lab Factory";
       }
       else showOrders(data.orders);
+    } else if (tab === "procedures") {
+      const data = await api("procedures");
+      if (generation === request) showProcedures(data);
+    } else if (tab === "analysis") {
+      if (route === "analysis/new") {
+        const data = await api("analysis/experiments");
+        if (generation === request) showTabularIntake(data.experiments);
+      }
+      else if (route === "analysis/drift") {
+        const data = await api("analysis/experiments");
+        if (generation === request) showDriftRequest(data.experiments);
+      } else if (route.startsWith("analysis/drift/")) {
+        const data = await api("analysis/drift/" + encodeURIComponent(route.slice("analysis/drift/".length)));
+        if (generation === request) showDriftDetail(data, request);
+      } else {
+        const [data, plots] = await Promise.all([api("analysis"), api("analysis/drift")]);
+        if (generation === request) showTabularOrders(data, plots.requests);
+      }
     } else if (tab === "b12" || tab === "honey") {
       workspace.replaceChildren(element("p", "Loading analysis orders…", "muted"));
       const data = await api(tab);
@@ -1104,6 +1156,7 @@ async function loadSession() {
   byId("loading").hidden = true;
   byId("portal-label").hidden = true;
   byId("user-name").textContent = reviewer;
+  byId("logout").hidden = session.access_mode === "public";
   for (const node of [workspace,byId("nav"),byId("account")]) node.hidden = false;
   await navigate();
 }
@@ -1137,7 +1190,7 @@ handleForm(byId("decision-form"), async (fields) => {
   await navigate();
   notify(order + " submission " + number + (kind === "approve" ? " released." : " rejected. Order reopened."));
   if (kind === "approve" && location.hash === "#order/" + encodeURIComponent(order)) {
-    (byId("honey-readings") || byId("b12-datasets"))?.focus();
+    (byId("tabular-run") || byId("honey-readings") || byId("b12-datasets"))?.focus();
   }
 });
 for (const close of document.querySelectorAll("[data-close]")) {

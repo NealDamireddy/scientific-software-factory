@@ -24,6 +24,18 @@ class NotFound(LookupError):
 
 
 _SCHEMA = {
+    "drift_requests": """
+    CREATE TABLE IF NOT EXISTS drift_requests (
+        id TEXT PRIMARY KEY, actor TEXT NOT NULL, request_digest TEXT NOT NULL, objective TEXT NOT NULL,
+        contexts TEXT NOT NULL, status TEXT NOT NULL, worker TEXT, turn INTEGER NOT NULL DEFAULT 1,
+        html TEXT, artifact_digest TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""",
+    "drift_turns": """
+    CREATE TABLE IF NOT EXISTS drift_turns (
+        request_id TEXT NOT NULL REFERENCES drift_requests(id), turn INTEGER NOT NULL,
+        worker TEXT NOT NULL, submission TEXT NOT NULL, answer TEXT, answered_by TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(request_id, turn)
+    )""",
     "records": """
     CREATE TABLE IF NOT EXISTS records (
         kind TEXT NOT NULL,
@@ -65,6 +77,39 @@ _SCHEMA = {
     )
     """,
     "events_by_order": "CREATE INDEX IF NOT EXISTS events_by_order ON events(work_order_id)",
+    "procedure_drafts": """
+    CREATE TABLE IF NOT EXISTS procedure_drafts (
+        work_order_id TEXT PRIMARY KEY REFERENCES work_orders(id),
+        previous_order TEXT UNIQUE REFERENCES procedure_drafts(work_order_id),
+        demo INTEGER NOT NULL CHECK (demo IN (0,1))
+    )
+    """,
+    "automatic_procedures": """
+    CREATE TABLE IF NOT EXISTS automatic_procedures (
+        work_order_id TEXT PRIMARY KEY REFERENCES procedure_drafts(work_order_id),
+        actor TEXT NOT NULL, request_id TEXT NOT NULL, request_digest TEXT NOT NULL,
+        plan TEXT NOT NULL, question_step INTEGER, UNIQUE(actor, request_id)
+    )
+    """,
+    "procedure_author_jobs": """
+    CREATE TABLE IF NOT EXISTS procedure_author_jobs (
+        work_order_id TEXT PRIMARY KEY REFERENCES automatic_procedures(work_order_id),
+        token TEXT, expires INTEGER
+    )
+    """,
+    "procedure_decision_evidence": """
+    CREATE TABLE IF NOT EXISTS procedure_decision_evidence (
+        work_order_id TEXT PRIMARY KEY REFERENCES procedure_author_jobs(work_order_id),
+        plan TEXT, input_kind TEXT, artifact_digest TEXT, review TEXT
+    )
+    """,
+    "procedure_paper_reviews": """
+    CREATE TABLE IF NOT EXISTS procedure_paper_reviews (
+        work_order_id TEXT NOT NULL REFERENCES procedure_author_jobs(work_order_id),
+        artifact_digest TEXT NOT NULL, report TEXT NOT NULL, corrections TEXT NOT NULL,
+        PRIMARY KEY(work_order_id, artifact_digest)
+    )
+    """,
     "reference_briefs": """
     CREATE TABLE IF NOT EXISTS reference_briefs (
         work_order_id TEXT PRIMARY KEY REFERENCES work_orders(id),
@@ -270,10 +315,10 @@ class Store:
         data, revision = self._read_revision("lab", lab_id, number)
         return lab_from_dict(data), revision
 
-    def lab_for_experiment(self, exp: Experiment) -> tuple[Lab, Revision]:
-        """Load the current lab and validate the experiment's instrument references."""
+    def lab_for_experiment(self, exp: Experiment, number: int | None = None) -> tuple[Lab, Revision]:
+        """Load the selected lab revision and validate the experiment's instrument references."""
         try:
-            lab, revision = self.get_lab(exp.lab_id)
+            lab, revision = self.get_lab(exp.lab_id, number)
         except NotFound as exc:
             raise ContextError(str(exc)) from exc
         for instrument_id in exp.instrument_ids:

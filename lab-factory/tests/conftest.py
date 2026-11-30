@@ -7,6 +7,10 @@ import pytest
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
+def pytest_addoption(parser):
+    parser.addoption("--live-analysis-author", action="store_true", help="Run the signed-in Codex analysis worker.")
+
+
 @pytest.fixture(autouse=True)
 def default_reviewer_mode(monkeypatch):
     monkeypatch.delenv("LABFACTORY_PUBLIC_REVIEW", raising=False)

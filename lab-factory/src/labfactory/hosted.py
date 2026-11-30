@@ -14,7 +14,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import b12_service, honey_service, reference_orders, references, tabular_service
+from . import first_draft, source_drafter, procedure_demo, procedure_drafts, b12_service, honey_service, reference_orders, references, tabular_service
 from .artifacts import render_artifact
 from .context import ContextError, experiment_from_dict, lab_from_dict, unique_fields
 from .hosted_auth import Access, PUBLIC_REVIEWER, SESSION_COOKIE, SESSION_SECONDS
@@ -138,6 +138,9 @@ def _details(store, id, submission=None, before_event=None):
     with store.read_transaction():
         order = orders.get(id)
         brief = store.reference_brief(id)
+        if order.kind == "procedure" and (draft := procedure_drafts.info(store, id)):
+            page["draft"] = draft
+            lab, experiment = orders.pinned_context(id)
         reports = {}
         if tabular_service.is_order(order) and before_event is None:
             page["analysis"] = tabular_service.reviewer_context(store, order)
@@ -161,6 +164,8 @@ def _details(store, id, submission=None, before_event=None):
     for sub in submissions:
         rendered = render_artifact(order.kind, sub.artifact, experiment_id=order.experiment_id)
         value = {**asdict(sub), "rendered": rendered}
+        if "draft" in page:
+            value["source_passages"] = procedure_drafts.review_passages(lab, experiment, sub.artifact)
         if tabular_service.is_order(order):
             value["control"] = reports.get(sub.number)
         values.append(value)
@@ -263,6 +268,29 @@ async def analysis_create(request):
     return _response(result, 201)
 
 
+async def analysis_experiments(request):
+    from .analysis_context import choices
+    _reviewer(request)
+    return _response(await run_in_threadpool(run_store, choices))
+
+
+async def drift_requests(request):
+    from . import drift_plots
+    actor = _reviewer(request)
+    key = request.path_params.get("id")
+    if request.method == "POST":
+        data = await _json_body(request)
+        def write(store):
+            return drift_plots.answer(store, key, actor, data) if key else drift_plots.create(store, actor, data)
+        return _response(await run_in_threadpool(run_store, write, write=True), 200 if key else 201)
+    if key and request.url.path.endswith("/app"):
+        html = await run_in_threadpool(run_store, lambda store: drift_plots.download(store, key))
+        return Response(html, media_type="application/octet-stream", headers={"Cache-Control": "private, no-store",
+                        "X-Content-Type-Options": "nosniff", "Content-Disposition": 'attachment; filename="drift-plot.html"'})
+    return _response(await run_in_threadpool(run_store, lambda store: drift_plots.detail(store, key)
+                                             if key else {"requests": drift_plots.listing(store)}))
+
+
 async def analysis_order(request):
     _reviewer(request)
     id = request.path_params["id"]
@@ -337,6 +365,51 @@ async def honey_run(request):
     return _response(result, 201)
 
 
+async def automatic_procedure(request):
+    reviewer = _reviewer(request)
+    order_id = request.path_params.get("id")
+    if request.method == "GET":
+        return _response(await run_in_threadpool(run_store, lambda store: first_draft.detail(store, order_id)))
+    data = await _json_body(request)
+
+    def write(store):
+        if order_id is None:
+            return first_draft.start(store, reviewer, data)
+        return first_draft.answer(store, reviewer, order_id, data)
+
+    pending = await run_in_threadpool(run_store, write, write=True)
+    try:
+        result = await run_in_threadpool(source_drafter.complete, run_store, pending)
+    except source_drafter.DraftUnavailable as exc:
+        return _response({"error": str(exc), "order_id": pending["order"]["id"], "state": "drafting"}, 503)
+    return _response(result, 202 if result["state"] == "drafting" else 201)
+
+
+async def procedures(request):
+    reviewer = _reviewer(request)
+    if request.method == "GET":
+        return _response(await run_in_threadpool(run_store, procedure_drafts.catalog))
+    data = await _json_body(request)
+
+    def create(store):
+        if set(data) == {"demo"} and data["demo"] is True:
+            return procedure_demo.start(store, reviewer)
+        if set(data) != {"experiment_id"} or not isinstance(data["experiment_id"], str):
+            raise HTTPException(400, "Choose a saved experiment.")
+        return procedure_drafts.create(store, data["experiment_id"], reviewer).id
+
+    return _response({"id": await run_in_threadpool(run_store, create, write=True)}, 201)
+
+
+async def procedure_source(request):
+    reviewer = _reviewer(request)
+    data = await _json_body(request)
+    def save(store):
+        return procedure_drafts.add_source(store, request.path_params["id"], reviewer,
+                                           data.get("title"), data.get("text"))
+    return _response({"id": await run_in_threadpool(run_store, save, write=True)}, 201)
+
+
 async def reference_catalog(request):
     _reviewer(request)
     return _response(await run_in_threadpool(references.catalog))
@@ -352,8 +425,9 @@ async def reference_search(request):
 async def reference_order(request):
     reviewer = _reviewer(request)
     data = await _json_body(request)
+    draft = request.url.path == "/api/procedures/references"
     created = await run_in_threadpool(
-        run_store, lambda store: reference_orders.create_order(store, reviewer, data), write=True,
+        run_store, lambda store: reference_orders.create_order(store, reviewer, data, draft=draft), write=True,
     )
     return _response(created, 201)
 
@@ -448,9 +522,20 @@ portal = Starlette(routes=[
     Route("/api/logout", logout, methods=["POST"]), Route("/api/orders", order_list, methods=["GET", "POST"]),
     Route("/api/orders/{id}", order_detail), Route("/api/orders/{id}/{action}", decide, methods=["POST"]),
     Route("/api/context/{kind}", context_put, methods=["POST"]), Route("/api/example", example, methods=["POST"]),
+    Route("/api/procedure-drafts", automatic_procedure, methods=["POST"]),
+    Route("/api/procedure-drafts/{id}", automatic_procedure, methods=["GET"]),
+    Route("/api/procedure-drafts/{id}/answers", automatic_procedure, methods=["POST"]),
+    Route("/api/procedures", procedures, methods=["GET", "POST"]),
+    Route("/api/procedures/references", reference_order, methods=["POST"]),
+    Route("/api/procedures/{id}/source", procedure_source, methods=["POST"]),
     Route("/api/references", reference_catalog), Route("/api/references/search", reference_search),
     Route("/api/references/orders", reference_order, methods=["POST"]),
     Route("/api/analysis", analysis_catalog), Route("/api/analysis/orders", analysis_create, methods=["POST"]),
+    Route("/api/analysis/experiments", analysis_experiments),
+    Route("/api/analysis/drift", drift_requests, methods=["GET", "POST"]),
+    Route("/api/analysis/drift/{id}", drift_requests),
+    Route("/api/analysis/drift/{id}/answers", drift_requests, methods=["POST"]),
+    Route("/api/analysis/drift/{id}/app", drift_requests),
     Route("/api/analysis/orders/{id}", analysis_order),
     Route("/api/analysis/orders/{id}/uploads/{kind}", analysis_upload),
     Route("/api/analysis/orders/{id}/runs/{run_id}/readings", analysis_upload),

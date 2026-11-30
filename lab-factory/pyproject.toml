@@ -12,6 +12,7 @@ dependencies = [
     "pyjwt>=2.10,<3",
     "starlette>=0.49,<2",
     "turso-serverless==0.1.0",
+    "uvicorn>=0.30,<1",
 ]
 
 [project.scripts]
@@ -21,4 +22,7 @@ labfactory = "labfactory.cli:main"
 dev = ["pytest"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/labfactory"]
+packages = ["src/labfactory", "src/lab_codex_worker"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }, { file = "src/**/*.json" }, { file = "src/**/*.html" }]

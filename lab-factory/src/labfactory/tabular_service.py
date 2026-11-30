@@ -7,7 +7,8 @@ import json
 import math
 from uuid import UUID, uuid4
 
-from . import references, tabular_files
+from . import analysis_context, references, tabular_files
+from .tabular_analysis import LANGUAGE_PROFILES
 from .checks import CheckResult, all_passed
 from .context import ContextError, Document, Experiment, Lab, canonical_digest, canonical_json
 from .store import NotFound
@@ -162,6 +163,12 @@ def _new_control(db, order_id, edition, control, reviewer):
 
 def _public_spec(profile, batch):
     fields = ("objective", "unit", "mapping", "range_gate", "protocol_digest", "references")
+    if "allowed_languages" in profile:
+        fields += ("allowed_languages",)
+    if "verifiers" in profile:
+        fields += ("verifiers",)
+    if "research_context" in profile:
+        fields += ("research_context",)
     return {**{k: profile[k] for k in fields}, "standards": batch["standards"]}
 
 
@@ -172,9 +179,10 @@ def _experiment(exp_id, profile, batch):
 
 
 def create_order(store, reviewer, request):
-    required = {"objective", "protocol_name", "protocol", "csv_name", "csv", "unit", "mapping",
+    required = {"objective", "csv_name", "csv", "unit", "mapping",
                 "control_expected", "control_tolerance"}
-    if not required <= set(request) <= required | {"range_gate", "reference_ids", "request_id"}:
+    optional = {"protocol_name", "protocol", "range_gate", "reference_ids", "request_id", "allowed_languages", "research_context"}
+    if not required <= set(request) <= required | optional:
         raise ContextError("Supply protocol and CSV uploads, an objective, column mapping, result unit and control settings.")
     key = request.get("request_id")
     if key is not None:
@@ -184,8 +192,12 @@ def create_order(store, reviewer, request):
             raise ContextError("Use a UUID as the analysis request ID.") from None
     objective = _text(request["objective"], "an objective", 1000)
     unit = _text(request["unit"], "a result unit and basis", 100)
-    protocol = _text(request["protocol"], "a text or Markdown protocol", 32 * 1024)
-    protocol_name = _filename(request["protocol_name"], (".txt", ".md", ".markdown"))
+    protocol = protocol_name = None
+    if "protocol" in request or "protocol_name" in request:
+        protocol = _text(request.get("protocol"), "a text or Markdown protocol", 32 * 1024)
+        protocol_name = _filename(request.get("protocol_name"), (".txt", ".md", ".markdown"))
+    elif "research_context" not in request:
+        raise ContextError("Supply a protocol or select a saved research experiment.")
     mapping = _columns(request["mapping"])
     range_gate = request.get("range_gate", True)
     if type(range_gate) is not bool:
@@ -197,12 +209,20 @@ def create_order(store, reviewer, request):
         raise ContextError("Select up to ten different library sources.")
     sources = [references.source(identifier) for identifier in selected]
     profile = dict(objective=objective, unit=unit, mapping=mapping, range_gate=range_gate,
-                   protocol_name=protocol_name, protocol_digest=tabular_files.digest(protocol), references=sources)
+                   protocol_name=protocol_name, protocol_digest=tabular_files.digest(protocol) if protocol else None,
+                   references=sources)
+    if "allowed_languages" in request:
+        languages = request["allowed_languages"]
+        if (not isinstance(languages, list) or not languages
+                or any(not isinstance(name, str) or name not in LANGUAGE_PROFILES for name in languages)
+                or len(set(languages)) != len(languages)):
+            raise ContextError("Provide a nonempty ordered list of unique allowed_languages from: "
+                               + ", ".join(LANGUAGE_PROFILES))
+        profile["allowed_languages"] = languages
+        profile["verifiers"] = {name: LANGUAGE_PROFILES[name].verifier for name in languages}
     exp_id = PREFIX + uuid4().hex
     # The pinned public context contains no private bytes, filenames, row identifiers,
     # controls or unknown readings. Pin only the values the author can use.
-    exp = _experiment(exp_id, profile, batch)
-    profile["intake_digest"] = canonical_digest({"profile": profile, "batch": batch})
     with store.transaction() as db:
         if key is not None:
             fingerprint = canonical_digest({k: v for k, v in request.items() if k != "request_id"})
@@ -212,7 +232,12 @@ def create_order(store, reviewer, request):
                 if fingerprint != prior["digest"]:
                     raise WorkOrderError("This request ID was already used for a different upload.")
                 return {"id": prior["work_order_id"]}
-        tabular_files.save(db, protocol)
+        if "research_context" in request:
+            profile["research_context"] = analysis_context.snapshot(store, request["research_context"])
+        exp = _experiment(exp_id, profile, batch)
+        profile["intake_digest"] = canonical_digest({"profile": profile, "batch": batch})
+        if protocol:
+            tabular_files.save(db, protocol)
         tabular_files.save(db, request["csv"])
         store.put_lab(LAB)
         store.put_experiment(exp, allow_unassigned=True)
@@ -231,7 +256,7 @@ def public_context(store, order):
     public = _public_spec(profile, batch)
     latest = WorkOrders(store).submission(order.id)
     edition, _ = _latest_control(store.connection, order.id)
-    return {**public, "protocol": tabular_files.load(store.connection, profile["protocol_digest"]),
+    return {**public, "protocol": _protocol(store, profile),
             "awaiting_fresh_control": order.status in ("open", "in_progress") and _used(store.connection, order.id, edition),
             "last_public_checks": [asdict(c) for c in latest.results] if latest else [],
             "needs_input": latest.artifact.get("needs_input") if latest else None}
@@ -240,14 +265,22 @@ def public_context(store, order):
 def catalog(store):
     with store.read_transaction() as db:
         rows = db.execute("SELECT o.* FROM work_orders o JOIN tabular_intakes i ON o.id=i.work_order_id ORDER BY o.rowid DESC")
-        return {"orders": [dict(r) for r in rows]}
+        return {"orders": [dict(r) for r in rows],
+                "language_profiles": {name: {"verifier": profile.verifier, "instructions": profile.instructions}
+                                      for name, profile in LANGUAGE_PROFILES.items()}}
 
 
 def _blind_check(artifact, profile, batch, control):
     from .tabular_analysis import verify_control
 
+    language = artifact.get("language", "python")
+    verifier = profile.get("verifiers", {}).get(language)
+    if verifier is not None and (language not in LANGUAGE_PROFILES or LANGUAGE_PROFILES[language].verifier != verifier):
+        raise WorkOrderError("The pinned analysis verifier is unavailable.")
     report = verify_control(artifact, batch["standards"], control["signal"], control["factor"],
                             control["expected"], control["tolerance"], range_gate=profile["range_gate"])
+    if verifier is not None:
+        report.update(language=language, verifier=verifier)
     return {**report, "signal": control["signal"], "factor": control["factor"], "unit": profile["unit"]}
 
 
@@ -258,10 +291,15 @@ def submission_checks(store, order, artifact, *, approval=None):
         question = artifact["needs_input"]
         if isinstance(question, str) and question.strip() and len(question) <= 1000:
             return [CheckResult("Information required", False, question)], None
+    profile, batch = _intake(store, order.id)
+    allowed = profile.get("allowed_languages")
+    if isinstance(artifact, dict) and (allowed is not None or "language" in artifact):
+        if artifact.get("language") not in (allowed or ["python"]):
+            return [CheckResult("Analysis language", False,
+                                "Select a permitted language: " + ", ".join(allowed or ["python"]))], None
     checks = check(artifact)
     if not all_passed(checks):
         return checks, None
-    profile, batch = _intake(store, order.id)
     db = store.connection
     edition, control = _latest_control(db, order.id)
     if approval is None and _used(db, order.id, edition):
@@ -307,17 +345,24 @@ def reviewer_context(store, order):
     edition, _ = _latest_control(store.connection, order.id)
     latest = WorkOrders(store).submission(order.id)
     return {**profile, "needs_input": latest.artifact.get("needs_input") if latest else None,
-            "protocol": tabular_files.load(store.connection, profile["protocol_digest"]),
+            "protocol": _protocol(store, profile),
             "csv_name": batch["csv_name"], "csv_digest": batch["csv_digest"],
             "standards_count": len(batch["standards"]), "unknown_count": len(batch["unknowns"]),
             "control_edition": edition, "control_renewal_required":
                 order.status in ("in_progress", "open") and _used(store.connection, order.id, edition)}
 
 
+def _protocol(store, profile):
+    digest = profile["protocol_digest"]
+    return tabular_files.load(store.connection, digest) if digest else None
+
+
 def original(store, order_id, kind):
     profile, batch = _intake(store, order_id)
     if kind == "protocol":
         name, key = profile["protocol_name"], profile["protocol_digest"]
+        if key is None:
+            raise NotFound("This analysis uses saved research context without a protocol upload.")
     elif kind == "readings":
         name, key = batch["csv_name"], batch["csv_digest"]
     else:
@@ -399,6 +444,7 @@ def run(store, order_id, reviewer, request):
                     value, reason = None, str(exc)
                 results.append({**row, "value": value, "unit": profile["unit"], "reason": reason})
         receipt = {"work_order_id": order_id, "submission": number, "actor": reviewer, "approved_by": approval["actor"],
+                   "language": release.artifact.get("language", "python"),
                    "worker": release.worker, "artifact_digest": release.artifact_digest,
                    "protocol_digest": profile["protocol_digest"], "csv_name": batch["csv_name"],
                    "csv_digest": batch["csv_digest"], "batch_digest": batch_digest,
@@ -406,6 +452,9 @@ def run(store, order_id, reviewer, request):
                    "experiment_id": order.experiment_id, "experiment_revision": order.experiment_revision,
                    "control": qc, "status": "estimated" if any(r["value"] is not None for r in results) else "withheld",
                    "results": results}
+        if evidence := profile.get("research_context"):
+            receipt["research_context"] = {scope: {key: record[key] for key in ("id", "revision", "digest")}
+                                           for scope, record in evidence.items()}
         cursor = db.execute("INSERT INTO tabular_runs(work_order_id,submission,batch_digest,actor,receipt) VALUES (?,?,?,?,?)",
                             (order_id, number, batch_digest, reviewer, canonical_json(receipt)))
         row = db.execute("SELECT created_at FROM tabular_runs WHERE id=?", (cursor.lastrowid,)).fetchone()
