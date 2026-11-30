@@ -74,7 +74,7 @@ def test_start_returns_at_once_with_a_queued_draft(api, monkeypatch):
     assert response.status_code == 202
     draft = response.json()
     assert draft["state"] == "drafting" and draft["submission"] is None
-    assert draft["author"] == {"state": "queued", "attempts": 0, "error": None}
+    assert draft["author"] == {"state": "queued", "attempts": 0, "error": None, "retry_in": 0}
 
 
 def test_investigation_returns_at_once(api, monkeypatch):
@@ -91,7 +91,7 @@ def test_investigation_returns_at_once(api, monkeypatch):
     procedure, = [r for r in response.json()["resources"] if r["kind"] == "procedure"]
     assert procedure["status"] == "drafting" and not procedure["reused"]
     assert run_store(lambda s: source_drafter.job_state(s, procedure["id"])) == {
-        "state": "queued", "attempts": 0, "error": None}
+        "state": "queued", "attempts": 0, "error": None, "retry_in": 0}
 
 
 def test_worker_completion_is_visible_on_the_next_read(api, monkeypatch, finish_drafts):
@@ -105,26 +105,28 @@ def test_worker_completion_is_visible_on_the_next_read(api, monkeypatch, finish_
     assert finish_drafts(run_store) == []
 
 
+@pytest.mark.usefixtures("no_spacing")
 def test_detail_reports_queue_state(api):
     order_id = _start(api)["order"]["id"]
     read = lambda: api.get(f"{PATH}/{order_id}").json()["author"]
-    assert read() == {"state": "queued", "attempts": 0, "error": None}
+    assert read() == {"state": "queued", "attempts": 0, "error": None, "retry_in": 0}
     job = run_store(lambda s: source_drafter.claim(s, order_id), write=True)
     assert read()["state"] == "running"
     for attempt in range(source_drafter.MAX_ATTEMPTS):
         token = job["token"] if attempt == 0 else run_store(
             lambda s: source_drafter.claim(s, order_id), write=True)["token"]
         run_store(lambda s: source_drafter.fail(s, order_id, token, "the model timed out"), write=True)
-    assert read() == {"state": "failed", "attempts": 3, "error": "the model timed out"}
+    assert read() == {"state": "failed", "attempts": 3, "error": "the model timed out", "retry_in": 0}
     assert api.get(f"{PATH}/{order_id}").json()["state"] == "drafting"
 
 
-def _fail_to_the_limit(order_id):
+def _fail_to_the_limit(order_id):  # callers use the no_spacing fixture
     for _ in range(source_drafter.MAX_ATTEMPTS):
         token = run_store(lambda s: source_drafter.claim(s, order_id), write=True)["token"]
         run_store(lambda s: source_drafter.fail(s, order_id, token, "boom"), write=True)
 
 
+@pytest.mark.usefixtures("no_spacing")
 def test_retry_resets_a_failed_draft(api, monkeypatch):
     order_id = _start(api)["order"]["id"]
     retry = lambda target: api.post(f"{PATH}/{target}/retry", json={})
@@ -133,7 +135,7 @@ def test_retry_resets_a_failed_draft(api, monkeypatch):
     response = retry(order_id)
     assert response.status_code == 200
     assert response.json()["state"] == "drafting"
-    assert response.json()["author"] == {"state": "queued", "attempts": 0, "error": None}
+    assert response.json()["author"] == {"state": "queued", "attempts": 0, "error": None, "retry_in": 0}
     response = retry(order_id)
     assert response.status_code == 409 and response.json()["error"] == "This draft has not failed."
     # A deterministic order has no author job; an unknown order is unknown.
@@ -160,7 +162,7 @@ def test_answer_returns_at_once(api, monkeypatch, finish_drafts):
     assert response.status_code == 202
     successor = response.json()
     assert successor["state"] == "drafting" and successor["previous_order"] == order_id
-    assert successor["author"] == {"state": "queued", "attempts": 0, "error": None}
+    assert successor["author"] == {"state": "queued", "attempts": 0, "error": None, "retry_in": 0}
     assert api.post(f"{PATH}/{order_id}/answers", json=answer).json() == successor
 
 

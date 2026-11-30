@@ -91,6 +91,7 @@ def test_goal_sources_question_answer_and_verification(api, monkeypatch, finish_
         assert "outside" in str(calls[-1][1]["failures"])
 
 
+@pytest.mark.usefixtures("no_spacing")
 def test_interrupted_model_call_retries_same_job_and_never_persists_invalid_draft(api, monkeypatch, finish_drafts):
     request = _input("exoplanets")
     monkeypatch.setattr(source_drafter, "generate", lambda *_: {"steps": []})
@@ -188,6 +189,7 @@ def test_paper_omission_triggers_automatic_correction(api, monkeypatch, finish_d
             parse_artifact("procedure", artifact), lab, exp, reviews[:1]))
 
 
+@pytest.mark.usefixtures("no_spacing")
 def test_paper_review_failure_leaves_no_verified_submission(api, monkeypatch, finish_drafts):
     request = _input("grapes")
     def author(context, _feedback):

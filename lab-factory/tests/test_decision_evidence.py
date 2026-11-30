@@ -127,6 +127,7 @@ def test_model_manual_on_instrument_step():
     assert all(c.passed for c in decision_evidence.checks(artifact, plan, reviewed))
 
 
+@pytest.mark.usefixtures("no_spacing")
 @pytest.mark.parametrize("failure_stage", ["planning", "late_question", "unverified_draft", "outage"])
 def test_verification_recovery_can_be_answered(tmp_path, monkeypatch, finish_drafts, failure_stage):
     body = json.loads(FIXTURE.read_text())

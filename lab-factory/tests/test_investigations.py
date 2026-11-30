@@ -579,6 +579,7 @@ def test_worker_draft_path_pins_library_text(store):
     assert [f["id"] for f in findings if f.get("document_id") == "library:" + CARY_ID] == [CARY_ID]
 
 
+@pytest.mark.usefixtures("no_spacing")
 def test_inventory_reports_a_draft_that_failed_three_times_and_recovers_on_retry(store):
     from labfactory import library, source_drafter, workers
     workers.seen(store, "Bench worker")

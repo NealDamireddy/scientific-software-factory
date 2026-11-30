@@ -113,12 +113,13 @@ def test_submit_with_a_stale_token_is_refused(store):
     assert _submission(store, order_id) is None
 
 
+@pytest.mark.usefixtures("no_spacing")
 def test_fail_counts_the_attempt(store):
     order_id = _start(store)
     tools = AgentTools(store)
     job = tools.claim_procedure_draft("Bench worker")["job"]
     assert tools.fail_procedure_draft("Bench worker", order_id, job["token"], "boom") == \
-        {"state": "queued", "attempts": 1, "error": "boom"}
+        {"state": "queued", "attempts": 1, "error": "boom", "retry_in": 0}
 
 
 def test_fail_after_the_draft_was_recorded_still_returns_an_object(store):
@@ -181,7 +182,7 @@ def test_hosted_tools_require_the_callers_own_name(hosted):
             assert "error" in await call(session, "submit_procedure_draft", {"worker": "agent-a", **args, "outcome": huge})
             with Store(path) as store:
                 assert _submission(store, order_id) is None
-                assert source_drafter.job_state(store, order_id) == {"state": "running", "attempts": 0, "error": None}
+                assert source_drafter.job_state(store, order_id) == {"state": "running", "attempts": 0, "error": None, "retry_in": 0}
             done = await call(session, "submit_procedure_draft", {"worker": "agent-a", **args, "outcome": outcome})
             assert done["work_order_id"] == order_id
             assert await call(session, "claim_procedure_draft", {"worker": "agent-a"}) == {"job": None}

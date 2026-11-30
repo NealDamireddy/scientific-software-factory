@@ -59,8 +59,8 @@ def model(monkeypatch):
     monkeypatch.setattr(source_drafter, "generate", generate)
 
 
-def start_draft(store):
-    data = {**json.loads(FIXTURE.read_text()), "request_id": "filter-comparison"}
+def start_draft(store, name="filter-comparison"):
+    data = {**json.loads(FIXTURE.read_text()), "request_id": name}
     return first_draft.start(store, "Reviewer", data)["order"]["id"]
 
 
@@ -74,13 +74,13 @@ def job_state(store, order_id):
 
 def test_draft_step_authors_and_submits(store):
     order_id = start_draft(store)
-    assert run(worker.draft_step(Session(store), "Bench worker")) is True
+    assert run(worker.draft_step(Session(store), "Bench worker")) == "submitted"
     assert WorkOrders(store).submission(order_id) is not None
 
 
-def test_draft_step_returns_false_without_work(store):
+def test_draft_step_returns_idle_without_work(store):
     session = Session(store)
-    assert run(worker.draft_step(session, "Bench worker")) is False
+    assert run(worker.draft_step(session, "Bench worker")) == "idle"
     assert session.calls == ["claim_procedure_draft"]
 
 
@@ -101,7 +101,7 @@ def test_worker_reports_a_failed_draft_and_moves_on(store, monkeypatch):
         raise source_drafter.DraftUnavailable("no model")
 
     monkeypatch.setattr(source_drafter, "author", unavailable)
-    assert run(worker.draft_step(Session(store), "Bench worker")) is True
+    assert run(worker.draft_step(Session(store), "Bench worker")) == "failed"
     state = job_state(store, order_id)
     assert state["attempts"] == 1 and state["error"] == "no model" and state["state"] == "queued"
     assert WorkOrders(store).submission(order_id) is None
@@ -111,7 +111,7 @@ def test_a_refused_submit_counts_the_attempt_and_does_not_crash(store, monkeypat
     order_id = start_draft(store)
     real = source_drafter.author
     monkeypatch.setattr(source_drafter, "author", lambda *a: {**real(*a), "candidate": {"steps": []}})
-    assert run(worker.draft_step(Session(store), "Bench worker")) is True
+    assert run(worker.draft_step(Session(store), "Bench worker")) == "failed"
     state = job_state(store, order_id)
     assert state["attempts"] == 1 and state["error"].startswith("The draft failed verification")
     assert WorkOrders(store).submission(order_id) is None
@@ -119,13 +119,14 @@ def test_a_refused_submit_counts_the_attempt_and_does_not_crash(store, monkeypat
 
 def test_three_failed_drafts_are_not_claimed_again(store, monkeypatch):
     order_id = start_draft(store)
+    monkeypatch.setattr(source_drafter, "RETRY_AFTER", 0)  # this test is about the attempt limit, not the spacing
 
     def unavailable(lab, exp, context):
         raise source_drafter.DraftUnavailable("no model")
 
     monkeypatch.setattr(source_drafter, "author", unavailable)
     session = Session(store)
-    assert [run(worker.draft_step(session, "Bench worker")) for _ in range(4)] == [True, True, True, False]
+    assert [run(worker.draft_step(session, "Bench worker")) for _ in range(4)] == ["failed"] * 3 + ["idle"]
     assert job_state(store, order_id)["state"] == "failed"
 
 
@@ -237,7 +238,7 @@ def test_run_once_survives_a_connection_error(monkeypatch, capsys):
         yield
 
     monkeypatch.setattr(tabular_worker, "connect", connect)
-    assert run(worker.run("http://127.0.0.1:1/mcp", "secret-token", "Author", once=True)) is None
+    assert run(worker.run("http://127.0.0.1:1/mcp", "secret-token", "Author", once=True, ready=lambda: True)) is None
     err = capsys.readouterr().err
     assert err.startswith("Worker:") and "connection refused" in err and "secret-token" not in err
 
@@ -267,7 +268,8 @@ def test_run_sleeps_only_when_idle_and_stops_on_request(store, monkeypatch):
     monkeypatch.setattr(tabular_worker, "connect", connect)
     monkeypatch.setattr(worker, "draft_step", counted)
     monkeypatch.setattr(worker.asyncio, "sleep", sleep)
-    run(worker.run("http://127.0.0.1:1/mcp", "token", "Author", interval=7, stop=lambda: len(cycles) >= 3))
+    run(worker.run("http://127.0.0.1:1/mcp", "token", "Author", interval=7, stop=lambda: len(cycles) >= 3,
+                   ready=lambda: True))
     assert len(cycles) == 3 and sleeps == [7, 7]
     assert workers.active(store)[0]["worker"] == "Author"
 
@@ -282,7 +284,7 @@ def test_run_survives_an_error_inside_a_cycle(monkeypatch, capsys):
 
     monkeypatch.setattr(tabular_worker, "connect", connect)
     monkeypatch.setattr(worker, "draft_step", broken)
-    run(worker.run("http://127.0.0.1:1/mcp", "token", "Author", once=True))
+    run(worker.run("http://127.0.0.1:1/mcp", "token", "Author", once=True, ready=lambda: True))
     assert "claim_procedure_draft failed" in capsys.readouterr().err
 
 
@@ -336,7 +338,7 @@ def test_a_dropped_submit_is_retried_on_a_fresh_session_and_authors_once(store, 
     authored = count_authoring(monkeypatch)
     fresh = Session(store)
     reconnect = reconnecting(fresh)
-    assert run(worker.draft_step(Flaky(store, submit_procedure_draft=1), "Bench worker", reconnect)) is True
+    assert run(worker.draft_step(Flaky(store, submit_procedure_draft=1), "Bench worker", reconnect)) == "submitted"
     assert WorkOrders(store).submission(order_id) is not None
     assert authored == [1] and fresh.calls == ["submit_procedure_draft"] and delays == [2]
 
@@ -346,24 +348,25 @@ def test_a_refused_submit_is_not_retried(store, monkeypatch, delays):
     real = source_drafter.author
     monkeypatch.setattr(source_drafter, "author", lambda *a: {**real(*a), "candidate": {"steps": []}})
     reconnect = reconnecting()
-    assert run(worker.draft_step(Session(store), "Bench worker", reconnect)) is True
+    assert run(worker.draft_step(Session(store), "Bench worker", reconnect)) == "failed"
     assert reconnect.opened == [] and delays == []
     state = job_state(store, order_id)
     assert state["attempts"] == 1 and WorkOrders(store).submission(order_id) is None
 
 
 def test_a_submit_that_never_gets_through_counts_one_attempt(store, monkeypatch, delays, capsys):
+    monkeypatch.setattr(source_drafter, "RETRY_AFTER", 0)  # the state is read at once; the spacing is not under test
     order_id = start_draft(store)
     authored = count_authoring(monkeypatch)
     first = Flaky(store, submit_procedure_draft=math.inf)
     later = [Flaky(store, submit_procedure_draft=math.inf), Flaky(store, submit_procedure_draft=math.inf)]
     reconnect = reconnecting(*later)
-    assert run(worker.draft_step(first, "Bench worker", reconnect)) is True
+    assert run(worker.draft_step(first, "Bench worker", reconnect)) == "failed"
     assert delays == list(worker.RETRY_DELAYS) == [2, 10]
     assert authored == [1] and len(reconnect.opened) == 2
     assert first.calls.count("fail_procedure_draft") == 1
     assert all("fail_procedure_draft" not in s.calls for s in later)
-    assert job_state(store, order_id) == {"state": "queued", "attempts": 1,
+    assert job_state(store, order_id) == {"state": "queued", "attempts": 1, "retry_in": 0,
                                           "error": "The draft could not be delivered: OSError"}
     assert WorkOrders(store).submission(order_id) is None
     assert "secret" not in capsys.readouterr().err
@@ -374,16 +377,16 @@ def test_nothing_is_counted_when_the_site_cannot_be_reached_at_all(store, monkey
     down = dict(submit_procedure_draft=math.inf, fail_procedure_draft=math.inf)
     first, later = Flaky(store, **down), [Flaky(store, **down) for _ in range(4)]
     reconnect = reconnecting(*later)
-    assert run(worker.draft_step(first, "Bench worker", reconnect)) is True
+    assert run(worker.draft_step(first, "Bench worker", reconnect)) == "failed"
     assert delays == [2, 10, 2, 10] and len(reconnect.opened) == 4
-    assert job_state(store, order_id) == {"state": "running", "attempts": 0, "error": None}
+    assert job_state(store, order_id) == {"state": "running", "attempts": 0, "error": None, "retry_in": 0}
     assert f"could not report the failure of {order_id}" in capsys.readouterr().err
 
 
 def test_without_reconnect_a_failed_delivery_is_tried_once(store, monkeypatch, delays):
     order_id = start_draft(store)
     session = Flaky(store, submit_procedure_draft=math.inf)
-    assert run(worker.draft_step(session, "Bench worker")) is True
+    assert run(worker.draft_step(session, "Bench worker")) == "failed"
     assert delays == [] and session.calls.count("submit_procedure_draft") == 1
     assert session.calls.count("fail_procedure_draft") == 1
     assert job_state(store, order_id)["attempts"] == 1
@@ -393,7 +396,7 @@ def test_a_dropped_failure_report_is_retried_on_a_fresh_session(store, monkeypat
     order_id = start_draft(store)
     monkeypatch.setattr(source_drafter, "author", lambda *a: (_ for _ in ()).throw(RuntimeError("no model")))
     fresh = Session(store)
-    assert run(worker.draft_step(Flaky(store, fail_procedure_draft=1), "Bench worker", reconnecting(fresh))) is True
+    assert run(worker.draft_step(Flaky(store, fail_procedure_draft=1), "Bench worker", reconnecting(fresh))) == "failed"
     assert fresh.calls == ["fail_procedure_draft"] and delays == [2]
     state = job_state(store, order_id)
     assert state["attempts"] == 1 and state["error"] == "no model"
@@ -452,7 +455,8 @@ def test_run_checks_in_while_a_draft_is_being_authored(store, monkeypatch):
 
     async def scenario():
         finished = []
-        task = asyncio.create_task(worker.run("http://127.0.0.1:1/mcp", "token", "Author", stop=lambda: bool(finished)))
+        task = asyncio.create_task(worker.run("http://127.0.0.1:1/mcp", "token", "Author", stop=lambda: bool(finished),
+                                              ready=lambda: True))
         try:
             while not started.is_set():
                 await real_sleep(0.01)
@@ -501,7 +505,8 @@ def test_a_failing_check_in_is_logged_and_does_not_stop_the_loop(store, monkeypa
     monkeypatch.setattr(worker.asyncio, "sleep", sleep)
     deadline = time.monotonic() + 5
     run(worker.run("http://127.0.0.1:1/mcp", "token", "Author",
-                   stop=lambda: len(attempts) >= 2 and len(cycles) >= 3 or time.monotonic() > deadline))
+                   stop=lambda: len(attempts) >= 2 and len(cycles) >= 3 or time.monotonic() > deadline,
+                   ready=lambda: True))
     err = capsys.readouterr().err
     assert len(attempts) >= 2 and len(cycles) >= 3
     assert "check-in" in err and "dropped" in err and "token" not in err.replace("check-in", "")
@@ -515,7 +520,7 @@ def test_run_without_a_loop_starts_no_check_in(store, monkeypatch):
         yield session
 
     monkeypatch.setattr(tabular_worker, "connect", connect)
-    run(worker.run("http://127.0.0.1:1/mcp", "token", "Author", once=True))
+    run(worker.run("http://127.0.0.1:1/mcp", "token", "Author", once=True, ready=lambda: True))
     assert "worker_check_in" not in session.calls
 
 
@@ -536,7 +541,7 @@ def test_a_failing_draft_step_does_not_skip_the_analysis_step(monkeypatch, capsy
     monkeypatch.setattr(tabular_worker, "connect", connect)
     monkeypatch.setattr(worker, "draft_step", broken)
     monkeypatch.setattr(worker, "analysis_step", analysis)
-    run(worker.run("http://127.0.0.1:1/mcp", "token", "Author", once=True))
+    run(worker.run("http://127.0.0.1:1/mcp", "token", "Author", once=True, ready=lambda: True))
     assert ran == [1] and "draft claim failed" in capsys.readouterr().err
 
 
@@ -649,3 +654,197 @@ def test_launcher_says_when_its_worker_task_dies(launcher, monkeypatch, capsys, 
     monkeypatch.setattr(worker, "run", finished)
     run(launcher.serve_with_worker(4196))
     assert capsys.readouterr().out == printed
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A fake clock: the loop's sleeps advance it, the check-in task waits for it, and nothing really waits."""
+    real_sleep = asyncio.sleep
+    now = SimpleNamespace(value=0.0, slept=[])
+
+    async def sleep(seconds):
+        if asyncio.current_task().get_coro().__name__ == "_check_in":
+            target = now.value + seconds
+            while now.value < target:
+                await real_sleep(0)
+            return
+        now.slept.append(seconds)
+        now.value += seconds
+        await real_sleep(0)
+
+    monkeypatch.setattr(worker, "_now", lambda: now.value)
+    monkeypatch.setattr(worker.asyncio, "sleep", sleep)
+    return now
+
+
+@pytest.fixture
+def sessions(store, monkeypatch):
+    """Every session the worker opens, in order; tool calls are recorded on each."""
+    opened = []
+
+    @asynccontextmanager
+    async def connect(url, token):
+        opened.append(Session(store))
+        yield opened[-1]
+
+    monkeypatch.setattr(tabular_worker, "connect", connect)
+    return opened
+
+
+def calls_of(sessions, name):
+    return sum(s.calls.count(name) for s in sessions)
+
+
+def spy_on_claims(monkeypatch, clock):
+    """The time of every claim that handed out a job."""
+    handed, real = [], source_drafter.claim
+
+    def claim(*args, **kwargs):
+        job = real(*args, **kwargs)
+        if job is not None:
+            handed.append(clock.value)
+        return job
+
+    monkeypatch.setattr(source_drafter, "claim", claim)
+    return handed
+
+
+def never_authors(monkeypatch):
+    monkeypatch.setattr(source_drafter, "author", lambda *a: (_ for _ in ()).throw(
+        source_drafter.DraftUnavailable("not signed in")))
+
+
+def drive(**kwargs):
+    return run(worker.run("http://127.0.0.1:1/mcp", "token", "Author", **kwargs))
+
+
+def test_a_worker_that_cannot_draft_fails_each_draft_once_and_then_pauses(store, sessions, clock, monkeypatch, capsys):
+    ids = [start_draft(store, f"request-{n}") for n in range(3)]
+    never_authors(monkeypatch)
+    handed = spy_on_claims(monkeypatch, clock)
+    drive(interval=5, ready=lambda: True, stop=lambda: len(clock.slept) >= 20)
+    assert len(handed) == 3 and calls_of(sessions, "claim_procedure_draft") == 3
+    assert [job_state(store, i)["attempts"] for i in ids] == [1, 1, 1]
+    assert [job_state(store, i)["state"] for i in ids] == ["queued"] * 3
+    assert "3 drafts failed in a row; not claiming drafts for 10 minutes." in capsys.readouterr().err
+
+
+def test_the_pause_ends_with_one_attempt_and_a_failure_pauses_again_at_once(store, sessions, clock, monkeypatch):
+    for n in range(6):
+        start_draft(store, f"request-{n}")
+    monkeypatch.setattr(source_drafter, "RETRY_AFTER", 0)
+    never_authors(monkeypatch)
+    handed = spy_on_claims(monkeypatch, clock)
+    drive(interval=5, ready=lambda: True, stop=lambda: clock.value >= 1300)
+    assert len(handed) == 5
+    assert handed[:3] == [0, 0, 0]
+    assert 600 <= handed[3] < 610 and 1200 <= handed[4] < 1220
+
+
+def test_a_success_between_failures_resets_the_count(store, sessions, clock, monkeypatch, capsys):
+    ids = [start_draft(store, f"request-{n}") for n in range(6)]
+    outcomes, real = [], source_drafter.author
+    script = iter(["fail", "fail", "ok", "fail", "fail", "ok"])
+
+    def author(lab, exp, context):
+        if next(script) == "fail":
+            raise source_drafter.DraftUnavailable("no model")
+        return real(lab, exp, context)
+
+    monkeypatch.setattr(source_drafter, "author", author)
+    handed = spy_on_claims(monkeypatch, clock)
+    drive(interval=5, ready=lambda: True, stop=lambda: len(handed) >= 6)
+    assert len(handed) == 6 and clock.value == 0
+    assert [WorkOrders(store).submission(i) is not None for i in ids] == [False, False, True, False, False, True]
+    assert "not claiming drafts" not in capsys.readouterr().err
+
+
+def test_a_paused_worker_sends_no_check_in_and_still_does_analysis(store, sessions, clock, monkeypatch):
+    for n in range(3):
+        start_draft(store, f"request-{n}")
+    never_authors(monkeypatch)
+    analysed = []
+
+    async def analysis(session, name, failures):
+        analysed.append(clock.value)
+        return False
+
+    monkeypatch.setattr(worker, "analysis_step", analysis)
+    drive(interval=5, ready=lambda: True, stop=lambda: clock.value >= 400)
+    assert calls_of(sessions, "worker_check_in") == 0
+    assert calls_of(sessions, "claim_procedure_draft") == 3
+    assert len(analysed) >= 80 and max(analysed) >= 390
+
+
+def test_a_ready_worker_that_is_not_paused_checks_in(store, sessions, clock, monkeypatch):
+    drive(interval=5, ready=lambda: True, stop=lambda: clock.value >= 130)
+    assert calls_of(sessions, "worker_check_in") >= 2
+    assert workers.any_active(store)
+
+
+def test_a_worker_that_is_not_signed_in_does_nothing_until_it_is(store, sessions, clock, monkeypatch, capsys):
+    order_id = start_draft(store)
+    checks, signed_in = [], []
+
+    def ready():
+        checks.append(clock.value)
+        return bool(signed_in)
+
+    def stop():
+        if clock.value >= 100 and not signed_in:
+            assert sessions == [] and not workers.any_active(store)  # nothing claimed, nothing advertised
+            signed_in.append(1)
+        return WorkOrders(store).submission(order_id) is not None
+
+    drive(interval=5, ready=ready, stop=stop)
+    assert signed_in and workers.any_active(store)
+    assert checks[0] == 0 and checks[:3] == [0, 60, 120]
+    assert set(clock.slept) == {30}
+    err = capsys.readouterr().err
+    assert err.count("Codex CLI is not signed in; not claiming work.") == 1
+    assert err.count("Codex CLI is signed in; claiming work.") == 1
+    assert err.index("not signed in") < err.index("is signed in")
+    assert WorkOrders(store).submission(order_id) is not None
+
+
+def test_a_worker_that_is_not_signed_in_makes_no_tool_call_of_any_kind(store, sessions, clock, monkeypatch):
+    order_id = start_draft(store)
+    handed = spy_on_claims(monkeypatch, clock)
+    drive(interval=5, ready=lambda: False, stop=lambda: clock.value >= 400)
+    assert sessions == [] and handed == []
+    assert not workers.any_active(store)
+    assert job_state(store, order_id) == {"state": "queued", "attempts": 0, "error": None, "retry_in": 0}
+    assert clock.slept and set(clock.slept) == {30}
+
+
+def test_a_long_interval_is_kept_while_not_signed_in(store, sessions, clock):
+    drive(interval=45, ready=lambda: False, stop=lambda: len(clock.slept) >= 2)
+    assert clock.slept == [45, 45] and sessions == []
+
+
+def test_once_without_a_sign_in_logs_and_returns(store, sessions, clock, capsys):
+    start_draft(store)
+    calls = []
+    assert drive(once=True, ready=lambda: calls.append(1) or False) is None
+    assert capsys.readouterr().err == "Worker: Codex CLI is not signed in; not claiming work.\n"
+    assert sessions == [] and calls == [1] and clock.slept == []
+
+
+def test_the_sign_in_check_runs_in_a_thread_and_is_reused_for_a_minute(store, sessions, clock):
+    threads, checks = [], []
+
+    def ready():
+        threads.append(threading.current_thread())
+        checks.append(clock.value)
+        return True
+
+    drive(interval=5, ready=ready, stop=lambda: clock.value >= 130)
+    assert all(t is not threading.main_thread() for t in threads)
+    assert checks == [0, 60, 120] and worker.READY_CHECK_EVERY == 60
+
+
+def test_the_default_sign_in_check_is_the_codex_login_status(store, sessions, clock, monkeypatch):
+    calls = []
+    monkeypatch.setattr(source_drafter, "cli_signed_in", lambda: calls.append(1) or False)
+    drive(once=True)
+    assert calls == [1] and sessions == []

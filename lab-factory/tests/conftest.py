@@ -36,3 +36,11 @@ def finish_drafts():
     from drafting import finish_drafts as finish
 
     return finish
+
+
+@pytest.fixture
+def no_spacing(monkeypatch):
+    """For tests about attempts and queue order, not about the five-minute spacing between attempts."""
+    from labfactory import source_drafter
+
+    monkeypatch.setattr(source_drafter, "RETRY_AFTER", 0)

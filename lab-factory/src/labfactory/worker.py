@@ -5,6 +5,7 @@ import asyncio
 import os
 from pathlib import Path
 import sys
+import time
 
 from . import source_drafter, tabular_worker
 from .context import experiment_from_dict, lab_from_dict
@@ -12,6 +13,14 @@ from .context import experiment_from_dict, lab_from_dict
 MAX_FAILURES = 3
 CHECK_IN_EVERY = 60
 RETRY_DELAYS = (2, 10)
+READY_CHECK_EVERY = 60
+NOT_READY_WAIT = 30
+PAUSE_AFTER = 3
+PAUSE = 600
+
+
+def _now():
+    return time.monotonic()
 
 
 def _log(message):
@@ -48,14 +57,14 @@ async def _report_failure(session, reconnect, worker, order_id, token, error):
 
 
 async def draft_step(session, worker, reconnect=None):
-    """Claim one queued draft, author it and submit it.
+    """Claim one queued draft, author it and submit it; return "idle" (no job), "submitted" or "failed".
 
     A failure is reported to the server, never raised. A finished draft is delivered on fresh sessions from
     `reconnect` (a callable returning an async context manager) if the connection dropped meanwhile.
     """
     job = (await tabular_worker._call(session, "claim_procedure_draft", {"worker": worker}))["job"]
     if job is None:
-        return False
+        return "idle"
     order_id, token = job["work_order_id"], job["token"]
     _log(f"drafting {order_id}")
     try:
@@ -66,11 +75,12 @@ async def draft_step(session, worker, reconnect=None):
         error = str(exc) or type(exc).__name__
         _log(f"{order_id} failed: {error}")
         await _report_failure(session, reconnect, worker, order_id, token, error)
-        return True
+        return "failed"
     try:
         result = await _deliver(session, reconnect, "submit_procedure_draft", {
             "worker": worker, "work_order_id": order_id, "token": token, "outcome": outcome})
         _log(f"submitted {order_id} ({result['state']})")
+        return "submitted"
     except tabular_worker.Refused as exc:
         # A refused submit counts as a failed attempt, exactly like an authoring error.
         error = str(exc).removeprefix("submit_procedure_draft: ")
@@ -82,7 +92,7 @@ async def draft_step(session, worker, reconnect=None):
         _log(f"could not deliver the draft of {order_id}: {type(exc).__name__}: {exc}")
         await _report_failure(session, reconnect, worker, order_id, token,
                               f"The draft could not be delivered: {type(exc).__name__}")
-    return True
+    return "failed"
 
 
 async def analysis_step(session, worker, failures):
@@ -101,10 +111,33 @@ async def analysis_step(session, worker, failures):
     return False
 
 
-async def _check_in(url, token, worker):
-    """Tell the site every CHECK_IN_EVERY seconds that this worker is connected, whatever it is busy with."""
+class _Gate:
+    """What the loop knows about itself: whether it can draft, and whether drafting is paused."""
+
+    def __init__(self):
+        self.ready = None
+        self.checked_at = None
+        self.failed_in_a_row = 0
+        self.paused_until = 0.0
+
+    @property
+    def paused(self):
+        return _now() < self.paused_until
+
+    @property
+    def connected(self):
+        return bool(self.ready) and not self.paused
+
+
+async def _check_in(url, token, worker, gate):
+    """Tell the site every CHECK_IN_EVERY seconds that this worker is connected, whatever it is busy with.
+
+    A worker that cannot draft, or has paused drafting, stays silent, so the site does not queue work for it.
+    """
     while True:
         await asyncio.sleep(CHECK_IN_EVERY)
+        if not gate.connected:
+            continue
         try:
             async with tabular_worker.connect(url, token) as session:
                 await tabular_worker._call(session, "worker_check_in", {"worker": worker})
@@ -112,24 +145,57 @@ async def _check_in(url, token, worker):
             _log(f"check-in failed: {type(exc).__name__}: {exc}")
 
 
-async def _logged(step, coroutine):
+async def _signed_in(gate, ready):
+    """The answer of `ready`, asked in a thread at most every READY_CHECK_EVERY seconds; transitions are logged."""
+    if gate.checked_at is None or _now() - gate.checked_at >= READY_CHECK_EVERY:
+        answer = bool(await asyncio.to_thread(ready))
+        gate.checked_at = _now()
+        if not answer and gate.ready is not False:
+            _log("Codex CLI is not signed in; not claiming work.")
+        elif answer and gate.ready is False:
+            _log("Codex CLI is signed in; claiming work.")
+        gate.ready = answer
+    return gate.ready
+
+
+def _count(gate, outcome):
+    """Pause drafting after PAUSE_AFTER failed drafts in a row; a submitted draft starts the count again."""
+    if outcome == "submitted":
+        gate.failed_in_a_row = 0
+    elif outcome == "failed":
+        gate.failed_in_a_row += 1
+        if gate.failed_in_a_row >= PAUSE_AFTER:
+            gate.paused_until = _now() + PAUSE
+            _log(f"{PAUSE_AFTER} drafts failed in a row; not claiming drafts for {PAUSE // 60} minutes.")
+
+
+async def _logged(step, coroutine, default=False):
     try:
         return await coroutine
     except Exception as exc:
         _log(f"{step} failed: {type(exc).__name__}: {exc}")
-        return False
+        return default
 
 
-async def run(url, token, worker, *, interval=5.0, once=False, stop=lambda: False):
-    failures = {}
-    checking = None if once else asyncio.create_task(_check_in(url, token, worker))
+async def run(url, token, worker, *, interval=5.0, once=False, stop=lambda: False, ready=None):
+    ready = ready or source_drafter.cli_signed_in
+    failures, gate = {}, _Gate()
+    checking = None if once else asyncio.create_task(_check_in(url, token, worker, gate))
     try:
         while not stop():
+            if not await _signed_in(gate, ready):
+                if once:
+                    return
+                await asyncio.sleep(max(interval, NOT_READY_WAIT))
+                continue
             busy = False
             try:
                 async with tabular_worker.connect(url, token) as session:
-                    busy = await _logged("Drafting", draft_step(
-                        session, worker, lambda: tabular_worker.connect(url, token)))
+                    if not gate.paused:
+                        outcome = await _logged("Drafting", draft_step(
+                            session, worker, lambda: tabular_worker.connect(url, token)), "idle")
+                        _count(gate, outcome)
+                        busy = outcome != "idle"
                     busy = await _logged("Analysis", analysis_step(session, worker, failures)) or busy
             except Exception as exc:
                 _log(f"{type(exc).__name__}: {exc}")

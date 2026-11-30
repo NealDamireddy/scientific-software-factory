@@ -68,6 +68,7 @@ def _no_submission(store, order_id):
     return WorkOrders(store).submission(order_id) is None
 
 
+@pytest.mark.usefixtures("no_spacing")
 def test_claim_returns_a_serializable_job(store):
     order_id = _start(store)
     job = source_drafter.claim(store)
@@ -77,7 +78,7 @@ def test_claim_returns_a_serializable_job(store):
     lab, exp = WorkOrders(store).pinned_context(order_id)
     assert lab_from_dict(job["lab"]) == lab
     assert experiment_from_dict(job["experiment"], allow_unassigned=True) == exp
-    assert source_drafter.job_state(store, order_id) == {"state": "running", "attempts": 0, "error": None}
+    assert source_drafter.job_state(store, order_id) == {"state": "running", "attempts": 0, "error": None, "retry_in": 0}
     assert source_drafter.claim(store) is None
 
 
@@ -137,31 +138,33 @@ def test_commit_rejects_a_candidate_that_fails_verification(store):
     assert token == job["token"]
 
 
+@pytest.mark.usefixtures("no_spacing")
 def test_fail_releases_the_lease_and_counts_the_attempt(store):
     order_id = _start(store)
     job = source_drafter.claim(store)
     state = source_drafter.fail(store, order_id, "stale", "ignored")
-    assert state == {"state": "running", "attempts": 0, "error": None}
+    assert state == {"state": "running", "attempts": 0, "error": None, "retry_in": 0}
     state = source_drafter.fail(store, order_id, job["token"], "boom " * 200)
-    assert state == {"state": "queued", "attempts": 1, "error": ("boom " * 200)[:500]}
+    assert state == {"state": "queued", "attempts": 1, "error": ("boom " * 200)[:500], "retry_in": 0}
     assert len(state["error"]) == 500
     assert source_drafter.claim(store)["work_order_id"] == order_id
     assert source_drafter.fail(store, order_id, job["token"], "late") == \
-        {"state": "running", "attempts": 1, "error": ("boom " * 200)[:500]}
+        {"state": "running", "attempts": 1, "error": ("boom " * 200)[:500], "retry_in": 0}
 
 
+@pytest.mark.usefixtures("no_spacing")
 def test_three_failures_stop_further_claims(store):
     order_id = _start(store)
     for round_ in range(source_drafter.MAX_ATTEMPTS):
         job = source_drafter.claim(store)
         assert job["work_order_id"] == order_id
         state = source_drafter.fail(store, order_id, job["token"], f"error {round_}")
-    assert state == {"state": "failed", "attempts": 3, "error": "error 2"}
+    assert state == {"state": "failed", "attempts": 3, "error": "error 2", "retry_in": 0}
     assert source_drafter.job_state(store, order_id)["state"] == "failed"
     assert source_drafter.next_job(store) is None
     assert source_drafter.claim(store) is None
     assert source_drafter.claim(store, order_id) is None
-    assert source_drafter.retry(store, order_id) == {"state": "queued", "attempts": 0, "error": None}
+    assert source_drafter.retry(store, order_id) == {"state": "queued", "attempts": 0, "error": None, "retry_in": 0}
     assert source_drafter.claim(store, order_id)["work_order_id"] == order_id
 
 
@@ -170,6 +173,7 @@ def test_retry_unknown_order_is_not_found(store):
         source_drafter.retry(store, "missing")
 
 
+@pytest.mark.usefixtures("no_spacing")
 def test_next_job_is_oldest_first_and_skips_leased_and_submitted(store):
     ids = [_start(store, name) for name in ("a", "b", "c")]
     assert source_drafter.next_job(store) == ids[0]
@@ -187,6 +191,7 @@ def test_next_job_is_oldest_first_and_skips_leased_and_submitted(store):
     assert source_drafter.next_job(store) is None
 
 
+@pytest.mark.usefixtures("no_spacing")
 def test_complete_counts_a_failure_and_still_raises(store, monkeypatch):
     order_id = _start(store)
 
@@ -195,7 +200,7 @@ def test_complete_counts_a_failure_and_still_raises(store, monkeypatch):
     monkeypatch.setattr(source_drafter, "generate", unavailable)
     with pytest.raises(source_drafter.DraftUnavailable):
         source_drafter.complete(lambda op, write=False: op(store), first_draft.detail(store, order_id))
-    assert source_drafter.job_state(store, order_id) == {"state": "queued", "attempts": 1, "error": "down"}
+    assert source_drafter.job_state(store, order_id) == {"state": "queued", "attempts": 1, "error": "down", "retry_in": 0}
     assert source_drafter.next_job(store) == order_id
 
 
@@ -236,6 +241,7 @@ def test_author_hands_the_briefing_to_generate_only(store, monkeypatch):
     assert "briefing" not in seen["prepare"] and "briefing" not in seen["review"]
 
 
+@pytest.mark.usefixtures("no_spacing")
 def test_fail_with_an_old_token_cannot_touch_a_retaken_lease(store):
     order_id = _start(store)
     old = source_drafter.claim(store)
@@ -244,7 +250,7 @@ def test_fail_with_an_old_token_cannot_touch_a_retaken_lease(store):
     new = source_drafter.claim(store)
     assert new["token"] != old["token"]
     state = source_drafter.fail(store, order_id, old["token"], "late")
-    assert state == {"state": "running", "attempts": 0, "error": None}
+    assert state == {"state": "running", "attempts": 0, "error": None, "retry_in": 0}
     row = store.connection.execute("SELECT token FROM procedure_author_jobs WHERE work_order_id=?",
                                    (order_id,)).fetchone()
     assert row["token"] == new["token"]
@@ -264,6 +270,7 @@ def test_commit_rejects_a_malformed_outcome(store, change):
     assert row["token"] == job["token"]
 
 
+@pytest.mark.usefixtures("no_spacing")
 def test_commit_keeps_the_lease_when_the_submission_is_refused(store, monkeypatch):
     order_id = _start(store)
     job = source_drafter.claim(store)
@@ -310,7 +317,7 @@ def _refused_without_a_trace(store, order_id, job, outcome, message):
     assert WorkOrders(store).get(order_id).status == "in_progress"
     # The worker reports the refusal, so the attempt is counted and the draft is queued again.
     assert source_drafter.fail(store, order_id, job["token"], "refused") == \
-        {"state": "queued", "attempts": 1, "error": "refused"}
+        {"state": "queued", "attempts": 1, "error": "refused", "retry_in": 0}
 
 
 FAILING_DECISION = [{"index": 1, "steps": [1], "passed": False, "reason": "The step ignores the decision."}]
@@ -325,7 +332,7 @@ FAILING_DECISION = [{"index": 1, "steps": [1], "passed": False, "reason": "The s
      "The draft failed verification: decision 1"),
     ([{"index": 1, "steps": [1], "passed": True}], "the review reports are missing or malformed"),
 ])
-def test_commit_refuses_a_decision_review_that_would_not_pass(store, report, message):
+def test_commit_refuses_a_decision_review_that_would_not_pass(no_spacing, store, report, message):
     order_id, job, outcome = _held_job(store)
     _refused_without_a_trace(store, order_id, job, {**outcome, "decision_report": report}, message)
     assert store.connection.execute("SELECT review FROM procedure_decision_evidence WHERE work_order_id=?",
@@ -363,7 +370,7 @@ def test_commit_records_a_draft_whose_paper_report_passes(store, monkeypatch):
     (lambda report: [{"document": "filter-paper"}], "the review reports are missing or malformed"),
     (lambda report: "nonsense", "the review reports are missing or malformed"),
 ])
-def test_commit_refuses_a_paper_report_that_would_not_pass(store, monkeypatch, change, message):
+def test_commit_refuses_a_paper_report_that_would_not_pass(no_spacing, store, monkeypatch, change, message):
     order_id, job, outcome = _held_job(store, monkeypatch, paper=True)
     outcome = {**outcome, "paper_report": change(outcome["paper_report"])}
     _refused_without_a_trace(store, order_id, job, outcome, "The draft failed verification: .*" + message)
@@ -377,7 +384,7 @@ def test_a_claim_whose_context_cannot_be_built_leaves_the_draft_claimable(store,
         raise ContextError("the pinned context is unreadable")
     monkeypatch.setattr(source_drafter, "_context", broken)
     with pytest.raises(ContextError):
-        source_drafter.claim(store)
+        source_drafter.claim(store, order_id)
     row = store.connection.execute("SELECT token, expires FROM procedure_author_jobs WHERE work_order_id=?",
                                    (order_id,)).fetchone()
     assert row["token"] is None and row["expires"] is None
@@ -388,3 +395,156 @@ def test_a_claim_whose_context_cannot_be_built_leaves_the_draft_claimable(store,
 
 def test_claiming_an_order_without_a_draft_job_is_still_nothing(store):
     assert source_drafter.claim(store, "missing") is None
+
+
+def _age_failure(store, order_id, seconds):
+    store.connection.execute(
+        "UPDATE procedure_author_failures SET updated_at=datetime('now', ?) WHERE work_order_id=?",
+        (f"-{seconds} seconds", order_id))
+
+
+def test_a_failed_draft_is_not_offered_again_for_five_minutes(store):
+    assert source_drafter.RETRY_AFTER == 300
+    first, second = _start(store, "a"), _start(store, "b")
+    job = source_drafter.claim(store)
+    assert job["work_order_id"] == first
+    source_drafter.fail(store, first, job["token"], "boom")
+    assert source_drafter.next_job(store) == second
+    assert source_drafter.claim(store, first) is None
+    assert source_drafter.claim(store)["work_order_id"] == second
+    assert source_drafter.claim(store) is None
+    _age_failure(store, first, 299)
+    assert source_drafter.next_job(store) is None
+    _age_failure(store, first, 300)
+    assert source_drafter.next_job(store) == first
+    assert source_drafter.claim(store)["work_order_id"] == first
+
+
+def test_the_spacing_can_be_shortened(store, monkeypatch):
+    order_id = _start(store)
+    source_drafter.fail(store, order_id, source_drafter.claim(store)["token"], "boom")
+    assert source_drafter.claim(store) is None
+    monkeypatch.setattr(source_drafter, "RETRY_AFTER", 0)
+    assert source_drafter.claim(store)["work_order_id"] == order_id
+
+
+def test_retry_makes_a_failed_draft_claimable_at_once(store):
+    order_id = _start(store)
+    for round_ in range(source_drafter.MAX_ATTEMPTS):
+        source_drafter.fail(store, order_id, source_drafter.claim(store)["token"], f"error {round_}")
+        _age_failure(store, order_id, 300)
+    assert source_drafter.job_state(store, order_id)["state"] == "failed"
+    source_drafter.retry(store, order_id)
+    job = source_drafter.claim(store)
+    assert job["work_order_id"] == order_id
+    source_drafter.fail(store, order_id, job["token"], "again")
+    assert source_drafter.claim(store) is None and source_drafter.claim(store, order_id) is None
+    source_drafter.retry(store, order_id)
+    assert source_drafter.claim(store, order_id)["work_order_id"] == order_id
+
+
+def test_retry_in_counts_down_to_the_next_attempt(store):
+    order_id = _start(store)
+    assert source_drafter.job_state(store, order_id)["retry_in"] == 0
+    job = source_drafter.claim(store)
+    assert source_drafter.job_state(store, order_id)["retry_in"] == 0
+    state = source_drafter.fail(store, order_id, job["token"], "boom")
+    assert state["state"] == "queued" and 299 <= state["retry_in"] <= 300
+    _age_failure(store, order_id, 100)
+    assert 199 <= source_drafter.job_state(store, order_id)["retry_in"] <= 200
+    _age_failure(store, order_id, 1000)
+    assert source_drafter.job_state(store, order_id)["retry_in"] == 0
+    source_drafter.retry(store, order_id)
+    assert source_drafter.job_state(store, order_id)["retry_in"] == 0
+
+
+def test_retry_in_is_zero_while_running_and_once_failed(store):
+    order_id = _start(store)
+    source_drafter.fail(store, order_id, source_drafter.claim(store)["token"], "boom")
+    _age_failure(store, order_id, 300)
+    job = source_drafter.claim(store)
+    assert source_drafter.job_state(store, order_id) == {"state": "running", "attempts": 1, "error": "boom",
+                                                         "retry_in": 0}
+    state = source_drafter.fail(store, order_id, job["token"], "boom")
+    assert state["retry_in"] > 0
+    for _ in range(source_drafter.MAX_ATTEMPTS - 2):
+        _age_failure(store, order_id, 300)
+        state = source_drafter.fail(store, order_id, source_drafter.claim(store)["token"], "boom")
+    assert state["state"] == "failed" and state["retry_in"] == 0
+
+
+def _broken_context(monkeypatch, *order_ids, error=ContextError("the pinned context is unreadable")):
+    real = source_drafter._context
+
+    def build(store, order_id):
+        if order_id in order_ids:
+            raise error
+        return real(store, order_id)
+    monkeypatch.setattr(source_drafter, "_context", build)
+
+
+@pytest.mark.parametrize("error", [ContextError("the pinned context is unreadable"), NotFound("unknown work order")])
+def test_an_unusable_draft_is_counted_and_does_not_block_the_queue(store, monkeypatch, error):
+    first, second = _start(store, "a"), _start(store, "b")
+    _broken_context(monkeypatch, first, error=error)
+    job = source_drafter.claim(store)
+    assert job["work_order_id"] == second
+    state = source_drafter.job_state(store, first)
+    assert state["state"] == "queued" and state["attempts"] == 1 and state["error"] == str(error)
+    assert source_drafter.claim(store) is None
+    row = store.connection.execute("SELECT token FROM procedure_author_jobs WHERE work_order_id=?", (first,)).fetchone()
+    assert row["token"] is None
+
+
+def test_three_unusable_claims_leave_the_draft_failed(store, monkeypatch):
+    first, second = _start(store, "a"), _start(store, "b")
+    _broken_context(monkeypatch, first)
+    monkeypatch.setattr(source_drafter, "RETRY_AFTER", 0)
+    claimed = []
+    for round_ in range(source_drafter.MAX_ATTEMPTS):
+        assert source_drafter.job_state(store, first)["attempts"] == round_
+        job = source_drafter.claim(store)
+        claimed.append(job and job["work_order_id"])
+        assert source_drafter.job_state(store, first)["attempts"] == round_ + 1
+    assert claimed == [second, None, None]
+    assert source_drafter.job_state(store, first)["state"] == "failed"
+    assert source_drafter.next_job(store) is None
+
+
+def test_an_unusable_draft_error_is_cut_to_500_characters(store, monkeypatch):
+    first = _start(store)
+    _broken_context(monkeypatch, first, error=ContextError("x" * 900))
+    assert source_drafter.claim(store) is None
+    assert source_drafter.job_state(store, first)["error"] == "x" * 500
+
+
+def test_a_claim_by_order_id_still_raises_for_an_unusable_draft(store, monkeypatch):
+    first = _start(store)
+    _broken_context(monkeypatch, first)
+    with pytest.raises(ContextError):
+        source_drafter.claim(store, first)
+    assert source_drafter.job_state(store, first)["attempts"] == 0
+
+
+def test_at_most_eight_unusable_drafts_are_skipped_per_claim(store, monkeypatch):
+    ids = [_start(store, f"r{n}") for n in range(10)]
+    _broken_context(monkeypatch, *ids[:9])
+    assert source_drafter.claim(store) is None
+    assert [source_drafter.job_state(store, i)["attempts"] for i in ids] == [1] * 8 + [0, 0]
+    assert source_drafter.claim(store)["work_order_id"] == ids[9]
+
+
+def test_an_unusable_draft_is_counted_through_the_hosted_request_store(tmp_path, monkeypatch):
+    from labfactory.agent import AgentTools
+    from labfactory.hosted_storage import run_store
+    monkeypatch.setenv("LABFACTORY_LOCAL_DB", str(tmp_path / "hosted.sqlite"))
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
+    first = run_store(lambda s: _start(s, "a"), write=True)
+    second = run_store(lambda s: _start(s, "b"), write=True)
+    _broken_context(monkeypatch, first)
+    job = run_store(lambda s: AgentTools(s).claim_procedure_draft("Bench worker"), write=True)["job"]
+    assert job["work_order_id"] == second
+    state = run_store(lambda s: source_drafter.job_state(s, first))
+    assert state["attempts"] == 1 and state["error"] == "the pinned context is unreadable"
+    assert run_store(lambda s: source_drafter.job_state(s, second))["state"] == "running"

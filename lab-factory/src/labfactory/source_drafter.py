@@ -8,7 +8,7 @@ from uuid import uuid4
 from lab_codex_worker import run_worker, worker_environment
 from . import briefing, decision_evidence, paper_review, workers
 from .artifacts import ArtifactError, parse_artifact
-from .context import canonical_digest, experiment_from_dict, lab_from_dict, to_dict
+from .context import ContextError, canonical_digest, experiment_from_dict, lab_from_dict, to_dict
 from .checks import check_artifact
 from .procedure_drafts import evidence_checks, passages, info
 from .store import NotFound
@@ -17,6 +17,8 @@ from .workorders import WorkOrderError, WorkOrders
 WORKER = "Lab Factory source drafter"
 TIMEOUT = 120
 MAX_ATTEMPTS = 3
+RETRY_AFTER = 300
+CANDIDATES = 8
 
 
 def cli_signed_in() -> bool:
@@ -134,8 +136,10 @@ def _acquire(store, order_id, token):
         """UPDATE procedure_author_jobs SET token=?, expires=unixepoch()+?
            WHERE work_order_id=? AND (token IS NULL OR expires < unixepoch())
            AND NOT EXISTS (SELECT 1 FROM submissions WHERE work_order_id=?)
-           AND COALESCE((SELECT attempts FROM procedure_author_failures WHERE work_order_id=?), 0) < ?""",
-        (token, TIMEOUT * 16 + 60, order_id, order_id, order_id, MAX_ATTEMPTS))
+           AND COALESCE((SELECT attempts FROM procedure_author_failures WHERE work_order_id=?), 0) < ?
+           AND COALESCE((SELECT unixepoch(updated_at) FROM procedure_author_failures WHERE work_order_id=?), 0)
+               + ? <= unixepoch()""",
+        (token, TIMEOUT * 16 + 60, order_id, order_id, order_id, MAX_ATTEMPTS, order_id, RETRY_AFTER))
     return work if changed.rowcount == 1 else None
 
 
@@ -270,42 +274,69 @@ def author(lab, exp, context):
             "paper_report": report, "corrections": corrections}
 
 
-def next_job(store):
-    """The oldest order whose draft is free to claim."""
-    row = store.connection.execute(
+def next_job(store, skip=()):
+    """The oldest order whose draft is free to claim: not leased, not failed, not failed again too recently."""
+    rows = store.connection.execute(
         """SELECT j.work_order_id FROM procedure_author_jobs j JOIN work_orders o ON o.id = j.work_order_id
            LEFT JOIN procedure_author_failures f ON f.work_order_id = j.work_order_id
            WHERE (j.token IS NULL OR j.expires < unixepoch())
            AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.work_order_id = j.work_order_id)
-           AND COALESCE(f.attempts, 0) < ? ORDER BY o.rowid LIMIT 1""", (MAX_ATTEMPTS,)).fetchone()
-    return row["work_order_id"] if row else None
+           AND COALESCE(f.attempts, 0) < ?
+           AND COALESCE(unixepoch(f.updated_at), 0) + ? <= unixepoch()
+           ORDER BY o.rowid LIMIT ?""", (MAX_ATTEMPTS, RETRY_AFTER, len(skip) + 1)).fetchall()
+    return next((r["work_order_id"] for r in rows if r["work_order_id"] not in skip), None)
+
+
+def _count_failure(store, order_id, error):
+    store.connection.execute(
+        """INSERT INTO procedure_author_failures(work_order_id,attempts,error) VALUES (?,1,?)
+           ON CONFLICT(work_order_id) DO UPDATE SET attempts=attempts+1, error=excluded.error,
+           updated_at=CURRENT_TIMESTAMP""", (order_id, str(error)[:500]))
 
 
 def claim(store, order_id=None):
-    """Lease one draft and return everything a worker needs to author it, as plain JSON."""
-    order_id = order_id or next_job(store)
-    if order_id is None:
-        return None
+    """Lease one draft and return everything a worker needs to author it, as plain JSON.
+
+    Without an order id, a draft whose context cannot be built is counted as one failed attempt and the next
+    one is tried, so a single unusable draft never blocks the queue.
+    """
     token = uuid4().hex
-    work = _acquire(store, order_id, token)
-    if work is None:
-        return None
-    lab, exp, context = work
-    return {"work_order_id": order_id, "token": token, "lab": to_dict(lab), "experiment": to_dict(exp),
-            "context": json.loads(json.dumps(context, allow_nan=False))}
+    skipped = []
+    for _ in range(1 if order_id else CANDIDATES):
+        candidate = order_id or next_job(store, skipped)
+        if candidate is None:
+            return None
+        try:
+            work = _acquire(store, candidate, token)
+        except (ContextError, NotFound) as exc:
+            if order_id:
+                raise
+            # Caught before it crosses any store.transaction(), so a hosted request is not made rollback-only.
+            skipped.append(candidate)
+            with store.transaction():
+                _count_failure(store, candidate, str(exc) or type(exc).__name__)
+            continue
+        if work is None:
+            return None
+        lab, exp, context = work
+        return {"work_order_id": candidate, "token": token, "lab": to_dict(lab), "experiment": to_dict(exp),
+                "context": json.loads(json.dumps(context, allow_nan=False))}
+    return None
 
 
 def job_state(store, order_id):
     row = store.connection.execute(
         """SELECT j.token IS NOT NULL AND j.expires >= unixepoch() AS leased,
-                  COALESCE(f.attempts, 0) AS attempts, f.error
+                  COALESCE(f.attempts, 0) AS attempts, f.error,
+                  COALESCE(unixepoch(f.updated_at), 0) + ? - unixepoch() AS wait
            FROM procedure_author_jobs j LEFT JOIN procedure_author_failures f ON f.work_order_id = j.work_order_id
            WHERE j.work_order_id=? AND NOT EXISTS (SELECT 1 FROM submissions WHERE work_order_id=j.work_order_id)""",
-        (order_id,)).fetchone()
+        (RETRY_AFTER, order_id)).fetchone()
     if row is None:
         return None
     state = "failed" if row["attempts"] >= MAX_ATTEMPTS else "running" if row["leased"] else "queued"
-    return {"state": state, "attempts": row["attempts"], "error": row["error"]}
+    return {"state": state, "attempts": row["attempts"], "error": row["error"],
+            "retry_in": max(0, row["wait"]) if state == "queued" else 0}
 
 
 def _held(store, order_id, token):
@@ -375,10 +406,7 @@ def fail(store, work_order_id, token, error):
         with store.transaction():
             if store.connection.execute("UPDATE procedure_author_jobs SET token=NULL, expires=NULL "
                                         "WHERE work_order_id=? AND token=?", (work_order_id, token)).rowcount == 1:
-                store.connection.execute(
-                    """INSERT INTO procedure_author_failures(work_order_id,attempts,error) VALUES (?,1,?)
-                       ON CONFLICT(work_order_id) DO UPDATE SET attempts=attempts+1, error=excluded.error,
-                       updated_at=CURRENT_TIMESTAMP""", (work_order_id, str(error)[:500]))
+                _count_failure(store, work_order_id, error)
     return job_state(store, work_order_id)
 
 
