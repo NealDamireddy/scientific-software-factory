@@ -15,6 +15,9 @@ SKILL = {"id": "readiness", "name": "Protocol readiness", "whenToUse": "Before a
 BRIEF = briefing.build("procedure", briefing.pin([SKILL]), "Check wavelength accuracy", [])
 
 
+REAL_GENERATE = source_drafter.generate  # the autouse fixture below replaces it for every test
+
+
 @pytest.fixture(autouse=True)
 def model(monkeypatch):
     def prepare(lab, exp, context, timeout):
@@ -548,3 +551,75 @@ def test_an_unusable_draft_is_counted_through_the_hosted_request_store(tmp_path,
     state = run_store(lambda s: source_drafter.job_state(s, first))
     assert state["attempts"] == 1 and state["error"] == "the pinned context is unreadable"
     assert run_store(lambda s: source_drafter.job_state(s, second))["state"] == "running"
+
+
+def test_a_claim_by_a_named_worker_must_be_committed_and_failed_by_that_worker(store):
+    order_id = _start(store)
+    job = source_drafter.claim(store, worker="agent-a")
+    outcome = source_drafter.author(*_rebuilt(job))
+    with pytest.raises(WorkOrderError, match=r"^This draft is held by another worker\.$"):
+        source_drafter.commit(store, order_id, job["token"], outcome, worker="agent-b")
+    assert _no_submission(store, order_id)
+    assert source_drafter.fail(store, order_id, job["token"], "x", worker="agent-b")["attempts"] == 0
+    assert source_drafter.job_state(store, order_id)["state"] == "running"
+    assert source_drafter.fail(store, order_id, job["token"], "x", worker="agent-a")["attempts"] == 1
+
+
+def test_drafted_by_names_the_worker_after_the_commit(store):
+    order_id = _start(store)
+    job = source_drafter.claim(store, worker="agent-a")
+    detail = source_drafter.commit(store, order_id, job["token"], source_drafter.author(*_rebuilt(job)),
+                                   worker="agent-a")
+    assert detail["drafted_by"] == "agent-a" and first_draft.detail(store, order_id)["drafted_by"] == "agent-a"
+
+
+def test_a_claim_without_a_name_clears_an_earlier_claimant(store):
+    order_id = _start(store)
+    source_drafter.claim(store, worker="agent-a")
+    store.connection.execute("UPDATE procedure_author_jobs SET expires=unixepoch()-10 WHERE work_order_id=?",
+                             (order_id,))
+    job = source_drafter.claim(store)
+    assert first_draft.detail(store, order_id)["drafted_by"] is None
+    source_drafter.commit(store, order_id, job["token"], source_drafter.author(*_rebuilt(job)), worker="agent-a")
+
+
+def test_detail_says_whether_a_worker_is_connected_only_while_drafting(store):
+    from labfactory import workers
+    order_id = _start(store)
+    assert first_draft.detail(store, order_id)["worker_connected"] is False
+    workers.seen(store, "Bench worker")
+    assert first_draft.detail(store, order_id)["worker_connected"] is True
+    job = source_drafter.claim(store)
+    source_drafter.commit(store, order_id, job["token"], source_drafter.author(*_rebuilt(job)))
+    detail = first_draft.detail(store, order_id)
+    assert detail["state"] != "drafting" and detail["worker_connected"] is None
+
+
+def test_no_draft_error_tells_the_researcher_to_retry_a_request():
+    from pathlib import Path
+    assert "Retry the same request" not in Path(source_drafter.__file__).read_text()
+
+
+def _raises(*_args, **_kwargs):
+    raise RuntimeError("down")
+
+
+@pytest.mark.parametrize("target, name, paper, message", [
+    (source_drafter.decision_evidence, "prepare", False, "Decision evidence could not be verified."),
+    (source_drafter.decision_evidence, "review", False, "The independent decision review was unavailable."),
+    (source_drafter.paper_review, "review", True, "The paper review was unavailable."),
+])
+def test_draft_errors_are_stated_without_a_retry_instruction(store, monkeypatch, target, name, paper, message):
+    job = source_drafter.claim(store, _start(store, paper=paper))
+    monkeypatch.setattr(target, name, _raises)
+    with pytest.raises(source_drafter.DraftUnavailable) as caught:
+        source_drafter.author(*_rebuilt(job))
+    assert str(caught.value) == message
+
+
+def test_the_unusable_response_error_points_at_the_workers_sign_in(monkeypatch):
+    monkeypatch.setattr(source_drafter, "run_worker", _raises)
+    with pytest.raises(source_drafter.DraftUnavailable) as caught:
+        REAL_GENERATE({"passages": []})
+    assert str(caught.value) == ("The source drafter did not return a usable response. "
+                                 "Check the worker's Codex CLI sign-in.")

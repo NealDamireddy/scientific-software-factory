@@ -183,7 +183,7 @@ class AgentTools:
     @_return_draft_errors
     def claim_procedure_draft(self, worker: str) -> dict:
         workers.seen(self._store, worker)
-        return {"job": source_drafter.claim(self._store)}
+        return {"job": source_drafter.claim(self._store, worker=worker)}
 
     @_return_draft_errors
     def worker_check_in(self, worker: str) -> dict:
@@ -192,11 +192,11 @@ class AgentTools:
 
     @_return_draft_errors
     def submit_procedure_draft(self, worker: str, work_order_id: str, token: str, outcome: dict) -> dict:
-        state = source_drafter.commit(self._store, work_order_id, token, outcome)
+        state = source_drafter.commit(self._store, work_order_id, token, outcome, worker=worker)
         return {"state": state["state"], "work_order_id": work_order_id}
 
     @_return_draft_errors
     def fail_procedure_draft(self, worker: str, work_order_id: str, token: str, error: str) -> dict:
         # Once a submission exists there is no job state; a stale token must still get an answer.
-        return (source_drafter.fail(self._store, work_order_id, token, error)
+        return (source_drafter.fail(self._store, work_order_id, token, error, worker=worker)
                 or {"state": None, "attempts": 0, "error": None})

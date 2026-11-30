@@ -37,7 +37,7 @@ def available(store) -> bool:
 
 
 class DraftUnavailable(RuntimeError):
-    """Retrying the same request may resume a pending source draft."""
+    """The draft could not be authored; the attempt is counted and the draft is queued again."""
 
 
 def _obj(**fields):
@@ -95,8 +95,8 @@ def generate(context, feedback=None):
             step["citations"] = list(dict.fromkeys(ref["document"] for ref in step["evidence"]))
         return {"steps": steps}
     except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError, AttributeError) as exc:
-        raise DraftUnavailable("The source drafter did not return a usable response. Check the backend Codex CLI "
-                               "installation and sign-in, then retry the same request.") from exc
+        raise DraftUnavailable("The source drafter did not return a usable response. "
+                               "Check the worker's Codex CLI sign-in.") from exc
 
 
 def register(store, order_id):
@@ -183,7 +183,7 @@ def author(lab, exp, context):
     try:
         plan = _prepare(lab, exp, context)
     except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
-        raise DraftUnavailable("Decision evidence could not be verified. Retry the same request.") from exc
+        raise DraftUnavailable("Decision evidence could not be verified.") from exc
     context = decision_evidence.author_context(context, plan, lab, exp)
     gap = next((d for d in plan if d["status"] in decision_evidence.GAPS), None)
     decision_report = None
@@ -205,7 +205,7 @@ def author(lab, exp, context):
             except decision_evidence.InvalidDecision as exc:
                 assessed = decision_evidence.recovery_gap(lab, exp, context, len(plan) + 1, exc.topic)
             except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
-                raise DraftUnavailable("The proposed question could not be verified. Retry the same request.") from exc
+                raise DraftUnavailable("The proposed question could not be verified.") from exc
             plan.append(assessed)
             if assessed["status"] in decision_evidence.GAPS:
                 candidate, input_kind = {"needs_input": assessed["question"]}, assessed["status"]
@@ -224,7 +224,7 @@ def author(lab, exp, context):
                 report = paper_review.review(context, candidate, papers, TIMEOUT)
                 checks = paper_review.coverage_checks(parse_artifact("procedure", candidate), lab, exp, report)
             except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
-                raise DraftUnavailable("The paper review was unavailable. Retry the same request.") from exc
+                raise DraftUnavailable("The paper review was unavailable.") from exc
             missing = [f"{r.name}: {r.detail}" for r in checks if not r.passed]
             if missing:
                 corrections.append(missing)
@@ -240,7 +240,7 @@ def author(lab, exp, context):
                 decision_report = decision_evidence.review(context, candidate, plan, TIMEOUT)
                 reviewed = decision_evidence.checks(candidate, plan, decision_report)
             except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
-                raise DraftUnavailable("The independent decision review was unavailable. Retry the same request.") from exc
+                raise DraftUnavailable("The independent decision review was unavailable.") from exc
             decisions = [d for d in plan if d["status"] == "resolved"]
             rejected_decision = next((d for d, r in zip(decisions, reviewed) if not r.passed), None)
             problems.extend(f"{r.name}: {r.detail}" for r in reviewed if not r.passed)
@@ -265,7 +265,7 @@ def author(lab, exp, context):
             # ask for a setting explicitly identified by this study and device.
             gap = decision_evidence.recovery_gap(lab, exp, context, len(plan) + 1, "", setting_only=True)
         if gap is None:
-            raise DraftUnavailable("The source drafter failed verification twice. Retry the same request.")
+            raise DraftUnavailable("The source drafter failed verification twice.")
         plan.append(gap)
         candidate, input_kind = {"needs_input": gap["question"]}, gap["status"]
         report = decision_report = None
@@ -294,9 +294,27 @@ def _count_failure(store, order_id, error):
            updated_at=CURRENT_TIMESTAMP""", (order_id, str(error)[:500]))
 
 
-def claim(store, order_id=None):
+def _record_claimant(store, order_id, worker):
+    if worker is None:
+        store.connection.execute("DELETE FROM procedure_author_claims WHERE work_order_id=?", (order_id,))
+    else:
+        store.connection.execute(
+            """INSERT INTO procedure_author_claims(work_order_id,worker,claimed_at) VALUES (?,?,unixepoch())
+               ON CONFLICT(work_order_id) DO UPDATE SET worker=excluded.worker, claimed_at=excluded.claimed_at""",
+            (order_id, worker))
+
+
+def _other_claimant(store, order_id, worker):
+    """True when a worker is named and the draft was claimed by a different one."""
+    row = store.connection.execute("SELECT worker FROM procedure_author_claims WHERE work_order_id=?",
+                                   (order_id,)).fetchone()
+    return worker is not None and row is not None and row["worker"] != worker
+
+
+def claim(store, order_id=None, worker=None):
     """Lease one draft and return everything a worker needs to author it, as plain JSON.
 
+    A named worker is recorded as the claimant; only it may then commit or fail the draft.
     Without an order id, a draft whose context cannot be built is counted as one failed attempt and the next
     one is tried, so a single unusable draft never blocks the queue.
     """
@@ -318,6 +336,7 @@ def claim(store, order_id=None):
             continue
         if work is None:
             return None
+        _record_claimant(store, candidate, worker)
         lab, exp, context = work
         return {"work_order_id": candidate, "token": token, "lab": to_dict(lab), "experiment": to_dict(exp),
                 "context": json.loads(json.dumps(context, allow_nan=False))}
@@ -364,11 +383,13 @@ def _review_problems(candidate, outcome, lab, exp):
     return [f"{r.name}: {r.detail}" for r in results if not r.passed]
 
 
-def commit(store, work_order_id, token, outcome):
+def commit(store, work_order_id, token, outcome, worker=None):
     """Verify one authored outcome and record it as the order's submission."""
     from .first_draft import detail
     if not _held(store, work_order_id, token):
         raise WorkOrderError("This draft is no longer held by this worker.")
+    if _other_claimant(store, work_order_id, worker):
+        raise WorkOrderError("This draft is held by another worker.")
     candidate, plan, corrections, kind = (outcome.get(k) if isinstance(outcome, dict) else None
                                           for k in ("candidate", "plan", "corrections", "input_kind"))
     if (not isinstance(candidate, dict) or not isinstance(plan, list) or not isinstance(corrections, list)
@@ -400,9 +421,9 @@ def commit(store, work_order_id, token, outcome):
     return detail(store, work_order_id)
 
 
-def fail(store, work_order_id, token, error):
-    """Release the lease and count one failed attempt; a stale token changes nothing."""
-    if _held(store, work_order_id, token):
+def fail(store, work_order_id, token, error, worker=None):
+    """Release the lease and count one failed attempt; a stale token or another worker's claim changes nothing."""
+    if _held(store, work_order_id, token) and not _other_claimant(store, work_order_id, worker):
         with store.transaction():
             if store.connection.execute("UPDATE procedure_author_jobs SET token=NULL, expires=NULL "
                                         "WHERE work_order_id=? AND token=?", (work_order_id, token)).rowcount == 1:

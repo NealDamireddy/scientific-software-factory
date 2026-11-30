@@ -132,6 +132,12 @@ _SCHEMA = {
         error TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     )
     """,
+    "procedure_author_claims": """
+    CREATE TABLE IF NOT EXISTS procedure_author_claims (
+        work_order_id TEXT PRIMARY KEY REFERENCES procedure_author_jobs(work_order_id),
+        worker TEXT NOT NULL, claimed_at INTEGER NOT NULL
+    )
+    """,
     "procedure_decision_evidence": """
     CREATE TABLE IF NOT EXISTS procedure_decision_evidence (
         work_order_id TEXT PRIMARY KEY REFERENCES procedure_author_jobs(work_order_id),

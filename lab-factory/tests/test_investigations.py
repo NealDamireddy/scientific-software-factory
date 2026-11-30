@@ -757,3 +757,52 @@ def test_full_blob_retries_investigation_without_optional_pins(tmp_path, monkeyp
         blob_storage._mutate(initial, too_large, True)
     assert error.value.sqlite_errorcode == sqlite3.SQLITE_FULL
     assert attempts == [False, True]
+
+
+def _author_states(store):
+    return {r["id"]: r["author_state"] for r in investigations.resources(store, "proj") if r["kind"] == "procedure"}
+
+
+def _drafting_procedure(store):
+    from labfactory import library, workers
+    workers.seen(store, "Bench worker")
+    _project_lab(store)
+    library.add(store, "Ana", "Wavelength accuracy is checked with the internal filter.", source_id=CARY_ID)
+    order = _procedure(store, CARY_OBJECTIVE)["id"]
+    assert [r["status"] for r in investigations.resources(store, "proj") if r["id"] == order] == ["in_progress"]
+    return order
+
+
+def test_a_queued_draft_has_the_author_state_queued(store):
+    order = _drafting_procedure(store)
+    assert _author_states(store) == {order: "queued"}
+
+
+def test_a_leased_draft_has_the_author_state_running_until_the_lease_expires(store):
+    from labfactory import source_drafter
+    order = _drafting_procedure(store)
+    source_drafter.claim(store)
+    assert _author_states(store) == {order: "running"}
+    store.connection.execute("UPDATE procedure_author_jobs SET expires=unixepoch()-1")
+    assert _author_states(store) == {order: "queued"}
+
+
+def test_a_failed_attempt_leaves_a_draft_queued_and_the_limit_has_no_author_state(store, no_spacing):
+    from labfactory import source_drafter
+    order = _drafting_procedure(store)
+    for attempt in range(1, source_drafter.MAX_ATTEMPTS + 1):
+        source_drafter.fail(store, order, source_drafter.claim(store)["token"], "no model")
+        assert _author_states(store) == {order: None if attempt == source_drafter.MAX_ATTEMPTS else "queued"}
+    source_drafter.retry(store, order)
+    assert _author_states(store) == {order: "queued"}
+
+
+def test_a_written_draft_and_a_deterministic_procedure_have_no_author_state(store):
+    from labfactory import source_drafter
+    order = _drafting_procedure(store)
+    plain = _procedure(store, "Reference alignment")["id"]
+    assert plain != order and _author_states(store)[plain] is None
+    job = source_drafter.claim(store, order)
+    source_drafter.commit(store, order, job["token"], {
+        "candidate": {"needs_input": "Which filter?"}, "plan": [], "input_kind": None, "corrections": []})
+    assert _author_states(store) == {order: None, plain: None}

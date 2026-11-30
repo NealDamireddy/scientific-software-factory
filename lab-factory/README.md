@@ -107,7 +107,7 @@ During local review, use [`wo citation`](#inspect-a-pinned-citation) to read a c
 
 ### Run a worker
 
-The server never runs a model: drafts, apps, plots and analyses wait in a queue for a worker. From the repository root, `npm start` serves the researcher workspace and, when a signed-in Codex CLI is installed, also runs a local worker (`--worker`). Without a CLI it prints `No Codex CLI found: queued work waits for a worker.` and serves without one. To run a worker against another server, from `lab-factory/` use `uv run --locked labfactory worker --url https://SITE/mcp --worker NAME --token-file PATH`; see [Background worker](docs/hosted.md#background-worker).
+The server never runs a model: drafts, apps, plots and analyses wait in a queue for a worker. From the repository root, `npm start` serves the researcher workspace and, when a signed-in Codex CLI is installed, also runs a local worker (`--worker`). Without a CLI it prints `No Codex CLI found: queued work waits for a worker.` and serves without one. To run a worker against another server, from `lab-factory/` use `uv run --locked labfactory worker --url https://SITE/mcp --worker NAME --token-file PATH`; A worker whose Codex CLI is not signed in claims nothing and does not check in, and one whose drafts keep failing pauses drafting for ten minutes; see [Background worker](docs/hosted.md#background-worker).
 
 ### Inspect a pinned citation
 

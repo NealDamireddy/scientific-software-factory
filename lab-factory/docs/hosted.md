@@ -90,9 +90,15 @@ labfactory worker --url https://neal-lab-factory.vercel.app/mcp --worker lab-age
   --token-file "$HOME/.config/labfactory/neal-lab-factory/agent-token" --interval 20
 ```
 
-The worker name must be configured in `LABFACTORY_AGENTS` with its own token. Several workers may run at once: each draft is leased to one worker at a time, and a draft lease lasts 33 minutes. A draft that fails three times stops, and the researcher's page shows its error with **Try drafting again**. An analysis claim expires after 30 minutes, after which another worker may take the request over. Without a connected worker, new drafts wait in the queue.
+The worker name must be configured in `LABFACTORY_AGENTS` with its own token. Several workers may run at once: each draft is leased to one worker at a time, and a draft lease lasts 33 minutes. A failed draft is not offered again for five minutes, and a draft that fails three times stops until someone presses **Try drafting again** on the researcher's page, which shows its error. An analysis claim expires after 30 minutes, after which another worker may take the request over. Without a connected worker, new drafts wait in the queue.
+
+The worker checks its Codex CLI sign-in about once a minute. While the CLI is not signed in, the worker claims nothing and does not check in, so the site reports that no worker is connected and stops queueing library-only orders for it; it logs `Codex CLI is not signed in; not claiming work.` once, waits at least 30 seconds between checks, never exits, and logs `Codex CLI is signed in; claiming work.` when the sign-in returns. After three failed drafts in a row (a rate limit or an outage, for example) it stops claiming drafts and checking in for ten minutes and logs `3 drafts failed in a row; not claiming drafts for 10 minutes.`; it then tries one draft, and a further failure pauses it again at once. Analysis work continues during a pause.
 
 Against a hosted site, poll every 15 to 30 seconds (`--interval`; the default is 5). On the Vercel Blob backend each heartbeat is a whole-database write, at most once a minute per worker. The worker logs one line per event to stderr, prefixed `Worker:`; it never prints a token. `--once` runs a single cycle and exits.
+
+**Upgrading.** A Mac worker installed before this release keeps running the old one-pass script. That script never checks in, so the site reports no worker connected until you run `install_analysis_worker.py` again from the new release.
+
+**First worker after upgrading.** Every procedure draft that was left without a submission, for example by an earlier "drafter unavailable" error, is now queued. Once the first worker connects it drafts them all automatically, at up to about fifteen model calls each. To see them first, call `GET /api/procedure-drafts`: the drafts with status `drafting` are the ones waiting for a worker.
 
 To keep a worker running on a Mac, run the installer from `lab-factory/` in a committed release for the signed-in user.
 

@@ -148,6 +148,8 @@ def _agent_server(run_store, agent_name: str, security: TransportSecuritySetting
             return {"error": "outcome must contain valid JSON"}
         if size > 512 * 1024:
             return {"error": "outcome can contain at most 512 KiB of JSON"}
+        if isinstance(outcome.get("candidate"), dict) and (error := _artifact_limit_error(outcome["candidate"])):
+            return {"error": error}
         return await stored(lambda agent: agent.submit_procedure_draft(worker, work_order_id, token, outcome),
                             write=True)
 

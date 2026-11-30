@@ -244,3 +244,84 @@ def test_existing_tools_still_raise_context_errors(store, monkeypatch):
     monkeypatch.setattr(Orders, "pinned_context", bad)
     with pytest.raises(ContextError):
         AgentTools(store).get_work_order_context(order_id)
+
+
+def test_a_second_agent_cannot_submit_or_fail_another_agents_claim(store):
+    order_id = _start(store)
+    first, second = AgentTools(store), AgentTools(store)
+    job = first.claim_procedure_draft("agent-a")["job"]
+    outcome = source_drafter.author(*_rebuilt(job))
+    refused = second.submit_procedure_draft("agent-b", order_id, job["token"], outcome)
+    assert refused == {"error": "This draft is held by another worker."}
+    assert _submission(store, order_id) is None
+    held = {"state": "running", "attempts": 0, "error": None, "retry_in": 0}
+    assert second.fail_procedure_draft("agent-b", order_id, job["token"], "sabotage") == held
+    assert source_drafter.job_state(store, order_id) == held
+    done = first.submit_procedure_draft("agent-a", order_id, job["token"], outcome)
+    assert done["work_order_id"] == order_id and _submission(store, order_id) is not None
+
+
+def test_the_claimant_can_fail_its_own_claim(store):
+    order_id = _start(store)
+    job = AgentTools(store).claim_procedure_draft("agent-a")["job"]
+    state = AgentTools(store).fail_procedure_draft("agent-a", order_id, job["token"], "boom")
+    assert state["attempts"] == 1 and state["error"] == "boom"
+
+
+def test_the_claimant_is_recorded_on_a_claim_and_kept_after_the_commit(store):
+    order_id = _start(store)
+    assert first_draft.detail(store, order_id)["drafted_by"] is None
+    job = AgentTools(store).claim_procedure_draft("agent-a")["job"]
+    row = store.connection.execute("SELECT worker, claimed_at FROM procedure_author_claims WHERE work_order_id=?",
+                                   (order_id,)).fetchone()
+    assert row["worker"] == "agent-a" and row["claimed_at"] > 0
+    assert first_draft.detail(store, order_id)["drafted_by"] == "agent-a"
+    AgentTools(store).submit_procedure_draft("agent-a", order_id, job["token"],
+                                             source_drafter.author(*_rebuilt(job)))
+    detail = first_draft.detail(store, order_id)
+    assert detail["state"] != "drafting" and detail["drafted_by"] == "agent-a"
+    assert store.connection.execute("SELECT COUNT(*) FROM procedure_author_claims").fetchone()[0] == 1
+
+
+def test_a_later_claim_replaces_the_claimant(store):
+    order_id = _start(store)
+    AgentTools(store).claim_procedure_draft("agent-a")
+    store.connection.execute("UPDATE procedure_author_jobs SET expires=unixepoch()-10 WHERE work_order_id=?",
+                             (order_id,))
+    job = AgentTools(store).claim_procedure_draft("agent-b")["job"]
+    assert first_draft.detail(store, order_id)["drafted_by"] == "agent-b"
+    outcome = source_drafter.author(*_rebuilt(job))
+    assert AgentTools(store).submit_procedure_draft("agent-a", order_id, job["token"], outcome) == \
+        {"error": "This draft is held by another worker."}
+    assert "error" not in AgentTools(store).submit_procedure_draft("agent-b", order_id, job["token"], outcome)
+
+
+def test_the_in_process_path_names_no_worker_and_still_works(store):
+    order_id = _start(store)
+    job = source_drafter.claim(store)
+    assert first_draft.detail(store, order_id)["drafted_by"] is None
+    source_drafter.commit(store, order_id, job["token"], source_drafter.author(*_rebuilt(job)))
+    assert first_draft.detail(store, order_id)["drafted_by"] is None
+
+
+def test_hosted_submit_applies_the_artifact_limits(hosted):
+    app, path, order_id = hosted
+
+    async def run():
+        async with hosted_session(app, "token-a") as session:
+            job = (await call(session, "claim_procedure_draft", {"worker": "agent-a"}))["job"]
+            outcome = source_drafter.author(*_rebuilt(job))
+            args = {"worker": "agent-a", "work_order_id": order_id, "token": job["token"]}
+            too_long = {**outcome, "candidate": {"steps": [{"text": "x"}] * 257}}
+            assert await call(session, "submit_procedure_draft", {**args, "outcome": too_long}) == \
+                {"error": "hosted artifacts can contain at most 256 steps"}
+            wide = {"instrument_id": "i" * 257, "command": "c", "settings": []}
+            long_name = {**outcome, "candidate": {"steps": [{"text": "x", "action": wide}]}}
+            assert await call(session, "submit_procedure_draft", {**args, "outcome": long_name}) == \
+                {"error": "instrument_id can contain at most 256 characters"}
+            with Store(path) as store:
+                assert _submission(store, order_id) is None
+                assert source_drafter.job_state(store, order_id)["state"] == "running"
+            assert "error" not in await call(session, "submit_procedure_draft", {**args, "outcome": outcome})
+
+    asyncio.run(run())

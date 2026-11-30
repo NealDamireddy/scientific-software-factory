@@ -159,7 +159,8 @@ def resources(store, project, *, include_history=False):
     db = store.connection
     args = (project, project)
     result = []
-    # The first placeholder is the draft attempt limit in the status CASE; the rest are the project members.
+    # The first two placeholders are the draft attempt limit in the status and author_state CASEs; the rest are
+    # the project members.
     for r in db.execute(f"""
         SELECT o.id, o.objective,
                CASE WHEN d.work_order_id IS NOT NULL THEN 'superseded'
@@ -171,15 +172,23 @@ def resources(store, project, *, include_history=False):
                         WHERE latest.work_order_id=o.id ORDER BY latest.number DESC LIMIT 1
                     ) IS NOT NULL THEN 'needs_input'
                     ELSE o.status END AS status,
+               CASE WHEN a.work_order_id IS NULL OR EXISTS (SELECT 1 FROM submissions WHERE work_order_id=o.id)
+                        THEN NULL
+                    WHEN j.token IS NOT NULL AND j.expires >= unixepoch() THEN 'running'
+                    WHEN COALESCE((SELECT attempts FROM procedure_author_failures f WHERE f.work_order_id=o.id), 0) < ?
+                        THEN 'queued'
+                    END AS author_state,
                o.released_submission, s.artifact_digest,
                a.work_order_id AS automatic, d.work_order_id AS next_order FROM work_orders o
         LEFT JOIN automatic_procedures a ON a.work_order_id=o.id
+        LEFT JOIN procedure_author_jobs j ON j.work_order_id=a.work_order_id
         LEFT JOIN procedure_drafts d ON d.previous_order=o.id
         LEFT JOIN submissions s ON s.work_order_id=o.id AND s.number=o.released_submission
         WHERE o.kind='procedure' AND o.experiment_id IN {_MEMBERS}
-        ORDER BY o.rowid DESC""", (source_drafter.MAX_ATTEMPTS, *args)):
+        ORDER BY o.rowid DESC""", (source_drafter.MAX_ATTEMPTS, source_drafter.MAX_ATTEMPTS, *args)):
         result.append(dict(kind="procedure", id=r["id"], title=r["objective"], status=r["status"],
-                           automatic=bool(r["automatic"]), submission=r["released_submission"], digest=r["artifact_digest"],
+                           author_state=r["author_state"], automatic=bool(r["automatic"]),
+                           submission=r["released_submission"], digest=r["artifact_digest"],
                            **({"next_order": r["next_order"]} if r["next_order"] else {})))
     for r in db.execute(f"""
         SELECT id,objective,status,artifact_digest,json_extract(contexts,'$[0].dataset.columns') AS columns,
