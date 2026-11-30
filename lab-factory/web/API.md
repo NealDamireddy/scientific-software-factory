@@ -527,7 +527,10 @@ following backend changes. They are separate work, done after the web UI.
    notebook, a shared instrument-data folder, GitHub) holding the connected
    account, listing items, and importing an item as a document. Readings from
    the instrument-data folder feed the Results tab rather than becoming
-   documents.
+   documents. Status on 2026-11-30: not built. The hosted backend has no
+   connector routes, and the connectors in this app work in sample mode only.
+   Imported text now has a place to land: the shared reference library
+   (`/api/library`), which stores source text once and pins it to work orders.
 9. **Conversation and plans.** Store each experiment's messages, proposals and
    activity. `POST /experiments/{id}/messages` and `POST /experiments/{id}/plan`
    drive a drafting agent that reads the pinned context and enabled skills,

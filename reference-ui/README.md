@@ -33,6 +33,18 @@ If delivery fails, **Retry delivery** uses the same saved instructions and run I
 
 See the [single-skill archive evaluation](evaluation/single-skill-archive/README.md) for the matched comparison.
 
+## Connectors
+
+The **Connectors** page is a list saved in this browser. It has two built-in entries, Lab notebook and Instrument archive, which are a name and a description only. A custom entry adds an HTTP address. Selecting an entry adds it to the agent context shown on a simulated experiment under **Evidence → Agent context by run**. That is all it does today:
+
+- Nothing calls a connector's address, and no connector fetches or imports anything.
+- The list is not sent to a worker. The local worker receives the objective, project, method, instrument, run mode and skills only.
+- Research projects, procedure drafts, analysis apps and stage plots do not read the list, and the Lab Factory backend has no connector routes or storage.
+
+The same holds for the coding harness setting on that page.
+
+Outside material reaches the backend in three other ways. Source text pasted into the reference library, or into a worker's source question, is stored once in the shared library and pinned to work orders. Readings are uploaded as CSV for a tabular analysis. Agents connect to the lab through the MCP endpoint listed under **Agent access**.
+
 ## Review supplied measurements
 
 In Skills, choose **Review a record** and select a local UTF-8 CSV containing exactly the header columns `sample,measurement,value,unit` (column order may vary). The file limit is 1 MiB or 1,000 observations. Each data row should describe one recorded observation. Preserve sample identity and units when normalizing a vendor export, and retain the original export and mapping. A missing unit is evidence of a gap. The included temperature file is illustrative.
