@@ -127,7 +127,43 @@ _SCHEMA = {
     "procedure_author_jobs": """
     CREATE TABLE IF NOT EXISTS procedure_author_jobs (
         work_order_id TEXT PRIMARY KEY REFERENCES automatic_procedures(work_order_id),
-        token TEXT, expires INTEGER
+        token TEXT, expires INTEGER,
+        stage TEXT NOT NULL DEFAULT 'authoring', source_tier INTEGER
+    )
+    """,
+    "procedure_source_candidates": """
+    CREATE TABLE IF NOT EXISTS procedure_source_candidates (
+        work_order_id TEXT NOT NULL, token TEXT NOT NULL, tier INTEGER NOT NULL,
+        candidate_id TEXT NOT NULL, connector TEXT NOT NULL, url TEXT, title TEXT, snippet TEXT, licence TEXT,
+        PRIMARY KEY (work_order_id, token, candidate_id)
+    )
+    """,
+    "procedure_source_attempts": """
+    CREATE TABLE IF NOT EXISTS procedure_source_attempts (
+        work_order_id TEXT NOT NULL, token TEXT NOT NULL, tier INTEGER NOT NULL,
+        attached INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (work_order_id, token, tier)
+    )
+    """,
+    "library_provenance": """
+    CREATE TABLE IF NOT EXISTS library_provenance (
+        entry_id INTEGER PRIMARY KEY REFERENCES library_entries(id),
+        connector TEXT, licence TEXT, retrieved_at TEXT
+    )
+    """,
+    "step_signoffs": """
+    CREATE TABLE IF NOT EXISTS step_signoffs (
+        work_order_id TEXT NOT NULL, submission INTEGER NOT NULL, artifact_digest TEXT NOT NULL,
+        step INTEGER NOT NULL, reviewer TEXT NOT NULL, note TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (work_order_id, submission, step)
+    )
+    """,
+    "memory_release_provenance": """
+    CREATE TABLE IF NOT EXISTS memory_release_provenance (
+        resource_id TEXT NOT NULL, submission INTEGER NOT NULL,
+        provenance TEXT NOT NULL CHECK (provenance IN ('sourced', 'reviewer_signed')),
+        PRIMARY KEY (resource_id, submission)
     )
     """,
     "procedure_author_failures": """
@@ -353,6 +389,7 @@ class Store:
             "SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'index')"
         )}
         legacy_orders = "work_orders" in existing and "'analysis_app'" not in existing["work_orders"]
+        self._add_missing_columns()
         if _SCHEMA.keys() <= existing.keys() and not legacy_orders:
             return
         # SQLite requires a table rebuild to widen a CHECK constraint. Leave all
@@ -388,6 +425,19 @@ class Store:
         finally:
             if legacy_orders:
                 self.connection.execute("PRAGMA foreign_keys = ON")
+
+    def _add_missing_columns(self) -> None:
+        """Add columns introduced after a table was first created (runs on every open)."""
+        wanted = {"procedure_author_jobs": {
+            "stage": "TEXT NOT NULL DEFAULT 'authoring'", "source_tier": "INTEGER",
+        }}
+        for table, columns in wanted.items():
+            present = {row["name"] for row in self.connection.execute(f"PRAGMA table_info({table})")}
+            if not present:
+                continue  # table not created yet; _SCHEMA will create it with the columns
+            for name, definition in columns.items():
+                if name not in present:
+                    self.connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
 
     def __enter__(self) -> "Store":
         return self
