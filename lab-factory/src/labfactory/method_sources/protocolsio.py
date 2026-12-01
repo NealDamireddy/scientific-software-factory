@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from labfactory.method_sources import Candidate, SourceText
+from labfactory.method_sources import CONNECTOR_TIMEOUT, Candidate, SourceText
 from labfactory.method_sources.fetch import extract_text
 
 NAME = "protocolsio"
@@ -43,7 +43,7 @@ def _licence(obj: dict) -> str | None:
 def search(client: httpx.Client, query: str, limit: int = 8) -> list[Candidate]:
     params = {"filter": "public", "key": query, "page_size": limit}
     try:
-        response = client.get(f"{BASE}/v3/protocols", params=params, headers=_headers())
+        response = client.get(f"{BASE}/v3/protocols", params=params, headers=_headers(), timeout=CONNECTOR_TIMEOUT)
         response.raise_for_status()
         items = response.json()["items"]
         return [_candidate(item) for item in items if item.get("id") is not None][:limit]
@@ -70,7 +70,7 @@ def _candidate(item: dict) -> Candidate:
 def fetch(client: httpx.Client, candidate_id: str) -> SourceText:
     if not candidate_id.isdigit():
         raise ValueError(f"Not a protocols.io id: {candidate_id!r}")
-    response = client.get(f"{BASE}/v4/protocols/{candidate_id}", params={"content_format": "markdown"}, headers=_headers())
+    response = client.get(f"{BASE}/v4/protocols/{candidate_id}", params={"content_format": "markdown"}, headers=_headers(), timeout=CONNECTOR_TIMEOUT)
     response.raise_for_status()
     protocol = response.json()["payload"]
     title = _squash(protocol.get("title")) or f"protocols.io {candidate_id}"

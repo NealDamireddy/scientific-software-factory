@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
+CONNECTOR_TIMEOUT = 30.0  # seconds; Europe PMC full text takes 3-25 s
 REGISTRY_PATH = Path(__file__).with_name("registry.json")
 
 

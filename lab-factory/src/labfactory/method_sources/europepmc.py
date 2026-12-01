@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from labfactory.method_sources import Candidate, SourceText
+from labfactory.method_sources import CONNECTOR_TIMEOUT, Candidate, SourceText
 from labfactory.method_sources.fetch import extract_text
 
 NAME = "europepmc"
@@ -36,7 +36,7 @@ def search(client: httpx.Client, query: str, limit: int = 8) -> list[Candidate]:
         "pageSize": limit,
     }
     try:
-        response = client.get(f"{BASE}/search", params=params)
+        response = client.get(f"{BASE}/search", params=params, timeout=CONNECTOR_TIMEOUT)
         response.raise_for_status()
         results = response.json()["resultList"]["result"]
         return [c for c in (_candidate(r) for r in results) if c is not None][:limit]
@@ -73,7 +73,7 @@ def _article_url(pmcid: str) -> str:
 def fetch(client: httpx.Client, candidate_id: str) -> SourceText:
     if not re.fullmatch(r"PMC\d+", candidate_id):
         raise ValueError(f"Not a PMCID: {candidate_id!r}")
-    response = client.get(f"{BASE}/{candidate_id}/fullTextXML")
+    response = client.get(f"{BASE}/{candidate_id}/fullTextXML", timeout=CONNECTOR_TIMEOUT)
     response.raise_for_status()
     body = response.content
     if b"<!DOCTYPE" in body or b"<!ENTITY" in body:

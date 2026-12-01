@@ -103,3 +103,15 @@ def test_connector_http_error_returns_no_candidates(module):
     def boom(request):
         raise httpx.ConnectTimeout("slow")
     assert module.search(client(boom), "x") == []
+
+
+def test_connector_requests_use_connector_timeout():
+    seen = []
+
+    def handler(request):
+        seen.append(request.extensions["timeout"])
+        return httpx.Response(200, content=fixture("europepmc_fulltext.xml"))
+
+    europepmc.fetch(client(handler), "PMC13661006")
+    europepmc.search(client(handler), "x")
+    assert seen and all(t == {"connect": 30.0, "read": 30.0, "write": 30.0, "pool": 30.0} for t in seen)
