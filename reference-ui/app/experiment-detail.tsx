@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Activity,
-  ArrowLeft,
   ArrowRight,
   BookOpen,
   Check,
@@ -13,7 +12,6 @@ import {
   Download,
   FileText,
   FlaskConical,
-  Folder,
   Pencil,
   Info,
   Layers,
@@ -48,6 +46,7 @@ import {
 import { buildAgentContext, type ExtensionState } from "./extension-model";
 import { deliveryLabel } from "./worker-delivery";
 import "./experiment-detail.css";
+import PageHeader from "./page-header";
 
 type Props = {
   experiment: Experiment;
@@ -549,42 +548,35 @@ export default function ExperimentDetail({
   };
   return (
     <article className="ex-detail">
-      <button className="ex-back" onClick={onBack}>
-        <ArrowLeft size={16} />
-        Back to {e.project}
-      </button>
-      <div className="ex-breadcrumb">
-        <Folder size={15} />
-        {e.project}
-        <ChevronRight size={13} />
-        Experiment
-      </div>
-      <div className="ex-title">
-        <h1>{e.title}</h1>
-        {e.status === "Draft" && (
-          <button
-            className="ex-icon"
-            aria-label="Edit objective"
-            onClick={() => open("edit")}
-          >
-            <Pencil size={15} />
-          </button>
-        )}
-        <span className={"ex-status " + statusTone(e.status)}>
-          <i />
-          {e.status}
-        </span>
-      </div>
-      <div className="ex-meta">
-        <span>
-          <FlaskConical size={15} />
-          {simulationInstrument}
-        </span>
-        <span>
-          <Layers size={15} />
-          Illustrative data
-        </span>
-      </div>
+      <PageHeader
+        crumbs={[{ label: e.project, onClick: onBack }]}
+        title={e.title}
+        status={<>
+          {e.status === "Draft" && (
+            <button
+              className="ex-icon"
+              aria-label="Edit objective"
+              onClick={() => open("edit")}
+            >
+              <Pencil size={15} />
+            </button>
+          )}
+          <span className={"ex-status " + statusTone(e.status)}>
+            <i />
+            {e.status}
+          </span>
+        </>}
+        meta={<>
+          <span>
+            <FlaskConical size={15} />
+            {simulationInstrument}
+          </span>
+          <span>
+            <Layers size={15} />
+            Illustrative data
+          </span>
+        </>}
+      />
       <nav className="ex-tabs" aria-label="Experiment views">
         {tabs.map((t) => (
           <button

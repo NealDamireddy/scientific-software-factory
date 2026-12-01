@@ -62,6 +62,18 @@ test("workflow detail pages crumb back to their list", async ({page}) => {
   }
 });
 
+test("seeded experiment uses the shared header", async ({page}) => {
+  await page.goto("/#experiment/vitamin-b12-concentration");
+  const header = page.locator("header.ws-pageheader");
+  await expect(header.getByRole("heading", {level: 1, name: "Vitamin B12 concentration"})).toBeVisible();
+  await expect(breadcrumb(page).getByRole("button")).toHaveText(["B12 quantification"]);
+  await expect(page.getByRole("button", {name: /^Back to/})).toHaveCount(0);
+  await expect(header.getByText("Verified", {exact: true})).toBeVisible();
+  await expect(header.getByText("UV–Vis spectrometer")).toBeVisible();
+  await breadcrumb(page).getByRole("button", {name: "B12 quantification"}).click();
+  await expect(page.getByRole("heading", {level: 1, name: "B12 quantification"})).toBeVisible();
+});
+
 async function createProject(page, baseURL, title) {
   const response = await page.request.post("/api/research-projects", {headers: {Origin: baseURL}, data: {title}});
   await expect(response).toBeOK();

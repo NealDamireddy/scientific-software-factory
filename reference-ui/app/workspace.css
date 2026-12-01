@@ -1304,6 +1304,11 @@ button {
   font-size: 13px;
   color: var(--muted);
 }
+.ws-pageheader-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
 .ws-pageheader-description {
   max-width: 62ch;
   margin: 4px 0 0;
