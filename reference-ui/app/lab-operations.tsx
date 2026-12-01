@@ -3,13 +3,9 @@
 import { useEffect, useRef } from "react";
 import { mountReviewer } from "../../lab-factory/public/app.js";
 import { workerSkills, type ExtensionState } from "./extension-model";
-import reviewerDocument from "../../lab-factory/public/index.html?reviewer-template";
+import reviewerDocument from "../../lab-factory/templates/reviewer.html?reviewer-template";
 
-export const labViews: Record<string, string> = {
-  orders: "Work orders", order: "Submission review", references: "Reference library",
-  analysis: "Tabular analysis", context: "Lab context", memory: "Lab memory", agents: "Agent access",
-  b12: "B12 analysis", honey: "Honey moisture",
-};
+export { labViews } from "./lab-routes";
 
 export function LabOperations({ route, extensions, sessionChanged }: { route: string; extensions: ExtensionState; sessionChanged: () => void }) {
   const host = useRef<HTMLDivElement>(null);

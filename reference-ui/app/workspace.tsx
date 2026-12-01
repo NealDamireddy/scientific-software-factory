@@ -51,6 +51,7 @@ import {
   workerSkills,
 } from "./extension-model";
 import { LabOperations, labViews } from "./lab-operations";
+import { labNavigation, visibleLabRoute } from "./lab-routes";
 import ResearchWorkflows, { useRead } from "./research-workflows";
 import { apiUrl, researchRequest } from "./research-api";
 import { RecordNote, ProjectSources, useProjectSources, type AnalysisSources, ProjectInvestigations, RegisteredLibrary, type ResearchExperimentSummary, type Question, type Project } from "./project-investigations";
@@ -333,6 +334,10 @@ export default function Workspace() {
       if (hash.startsWith("analysis/drift")) {
         const id = hash.split("/")[2];
         const next = id?.startsWith("PLOT-") ? "stage-plots/" + id : "stage-plots";
+        window.history.replaceState(null, "", "#" + next);
+        setRoute(next);
+      } else if (visibleLabRoute(hash) !== hash) {
+        const next = visibleLabRoute(hash);
         window.history.replaceState(null, "", "#" + next);
         setRoute(next);
       } else setRoute(hash);
@@ -646,7 +651,7 @@ export default function Workspace() {
     article: "Lab knowledge",
   };
   const results = [
-    ...Object.entries(labViews).filter(([to]) => to !== "order").map(([to,label]) => ({label, group:"Lab", to})),
+    ...Object.entries(labNavigation).map(([to,label]) => ({label, group:"Lab", to})),
     { label: "Connectors", group: "Workspace", to: "connectors" },
     { label: "Skills", group: "Workspace", to: "skills" },
     ...saved.extensions.customConnectors.map((record) => ({

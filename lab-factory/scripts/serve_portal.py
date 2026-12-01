@@ -138,8 +138,8 @@ def build_parser():
 def main():
     parser = build_parser()
     args = parser.parse_args()
-    if not all((PROJECT / f"public/{site}/index.html").is_file() for site in ("evolve", "research")):
-        parser.error("Run npm run build:lab from the repository root to build the researcher workspace and EVOLVE demos.")
+    if not (PROJECT / "public/research/index.html").is_file():
+        parser.error("Run npm run build:lab from the repository root to build the researcher workspace.")
     if args.temporary:
         with TemporaryDirectory(prefix="lab-portal-") as scratch:
             serve(Path(scratch) / "portal.sqlite3", args.port, args.worker)

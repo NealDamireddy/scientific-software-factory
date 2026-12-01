@@ -1,6 +1,6 @@
 # Lab Factory backend API
 
-Open **Analysis** in the combined reviewer portal to upload a protocol and a CSV, inspect the worker’s numerical checks, and review a batch control. The browser and CLI use the same [simulated caffeine and density files](../public/examples/tabular/). [Start the local portal](../../README.md#run-the-app) · [Open the shared analysis demo](https://neal-lab-factory.vercel.app/#analysis)
+In the workspace, choose **Upload readings** on a project or **New analysis** on **Work orders** to upload a protocol and a CSV. Then inspect the worker’s numerical checks and review a batch control. The workspace and CLI use the same [simulated caffeine and density files](../public/examples/tabular/). [Start the local app](../../README.md#run-the-app)
 
 ## Run the service
 
@@ -43,7 +43,7 @@ The link records which procedure the reviewer selected. Physical acquisition and
 
 ## Analysis methods and reference selection
 
-The Lab Factory package implements the analysis-app output described in its [architecture design](specs/2026-11-25-lab-factory-architecture-design.md). Its work orders, storage and releases are separate from EVOLVE's B12 assay at the repository root. Within Lab Factory, an `analysis_app` uses the method bound to its experiment. Each method has its own input validation, verifier and execution endpoint.
+The Lab Factory package implements the analysis-app output described in its [architecture design](specs/2026-11-25-lab-factory-architecture-design.md). Within Lab Factory, an `analysis_app` uses the method bound to its experiment. Each method has its own input validation, verifier and execution endpoint.
 
 | Reviewer workflow | Backend contract |
 | --- | --- |
@@ -54,7 +54,7 @@ The Lab Factory package implements the analysis-app output described in its [arc
 
 ## Upload and run an analysis
 
-The client requires `--url` before the subcommand. The commands below use the combined local portal. For a named deployment, set `lab_url` to the HTTPS origin of your lab. For the hosted public demo, use `https://neal-lab-factory.vercel.app` and upload only data you can share publicly. The two example datasets use simulated caffeine measurements and liquid density. For a named deployment it prompts for credentials or reads the reviewer name and password-file path from `LAB_FACTORY_REVIEWER` and `LAB_FACTORY_REVIEWER_PASSWORD_FILE`.
+The client requires `--url` before the subcommand. The commands below use the local app. For a named deployment, set `lab_url` to the HTTPS origin of your lab. For the hosted public demo, use `https://neal-lab-factory.vercel.app` and upload only data you can share publicly. The two example datasets use simulated caffeine measurements and liquid density. For a named deployment it prompts for credentials or reads the reviewer name and password-file path from `LAB_FACTORY_REVIEWER` and `LAB_FACTORY_REVIEWER_PASSWORD_FILE`.
 
 ```sh
 lab_url=http://127.0.0.1:8000
@@ -84,7 +84,7 @@ The CSV mapping identifies sample ID, role, signal and optional standard value a
 
 ## Background analysis worker
 
-The local Mac author claims uploaded analysis orders over MCP using its own bearer token and submits code for review. See the [background worker setup](hosted.md#background-analysis-worker).
+The local Mac author claims uploaded analysis orders over MCP using its own bearer token and submits code for review. See the [background worker setup](hosted.md#background-worker).
 
 ## Storage and recovery
 

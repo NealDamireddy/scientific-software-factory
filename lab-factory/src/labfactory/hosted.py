@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -890,7 +890,7 @@ async def application(scope, receive, send):
 
 
 def make_portal(public_directory: Path):
-    """Serve the reviewer and its static assets on the same origin as the API and MCP."""
+    """Serve the researcher workspace and its static assets on the same origin as the API and MCP."""
     static = Starlette(
         routes=[Mount("/", app=StaticFiles(directory=public_directory, html=True))],
         exception_handlers={HTTPException: domain_error},
@@ -901,6 +901,8 @@ def make_portal(public_directory: Path):
             await application(scope, receive, send)
         elif scope["path"] == "/" and (public_directory / "research/index.html").is_file():
             await static({**scope, "path": "/research/index.html"}, receive, send)
+        elif scope["path"] == "/index.html" and (public_directory / "research/index.html").is_file():
+            await RedirectResponse("/")(scope, receive, send)
         elif scope["path"] == "/examples/measurement-record.csv":
             await static({**scope, "path": "/research/examples/measurement-record.csv"}, receive, send)
         else:
