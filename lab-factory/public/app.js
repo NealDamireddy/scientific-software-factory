@@ -1315,7 +1315,11 @@ function showMemory(labs, lab, overview, queue) {
   const node = id => "memory/nodes/" + encodeURIComponent(id);
   const sections = [];
 
-  const people = memoryList("Stewards", overview.stewards.map(person => element("li", person)), "No stewards yet. The first steward added can then review items.");
+  // A shared or built-in lab keeps memory per project: no stewards, so nothing here can be reviewed.
+  const shared = Boolean(overview.shared);
+  const people = memoryList("Stewards", overview.stewards.map(person => element("li", person)), shared
+    ? "This lab is shared by unrelated projects, so its memory stays with each project and nobody reviews it here. Register a lab for a project to keep lab memory."
+    : "No stewards yet. The first steward added can then review items.");
   const steward = element("form", undefined, "inline-form");
   const person = element("input");
   person.name = "person"; person.required = true; person.setAttribute("aria-label", "Steward name");
@@ -1324,11 +1328,12 @@ function showMemory(labs, lab, overview, queue) {
   steward.append(person, add);
   handleForm(steward, fields => act("memory/labs/" + encodeURIComponent(lab) + "/stewards",
     {person: String(fields.get("person")).trim()}, "Steward added."));
-  people.body.append(steward);
+  if (!shared) people.body.append(steward);
   sections.push(people.section);
 
   const observed = memoryList("Observed items", queue.observed.map(entry => {
     const slot = element("div");
+    if (shared) return memoryItem(entry);
     return memoryItem(entry,
       button("Verify", "primary", () => act(node(entry.id) + "/promote", {}, "Item verified.")),
       button("Dismiss", "secondary", () => slot.replaceChildren(reasonForm("Reason for dismissing", "Confirm dismiss",
@@ -1358,6 +1363,7 @@ function showMemory(labs, lab, overview, queue) {
 
   const verified = memoryList("Verified items", queue.verified.map(entry => {
     const slot = element("div");
+    if (shared) return memoryItem(entry);
     return memoryItem(entry, button("Retire", "secondary", () => slot.replaceChildren(reasonForm("Reason for retiring", "Confirm retire",
       reason => act(node(entry.id) + "/retire", {reason}, "Item retired.")))), slot);
   }), "No verified items yet.");

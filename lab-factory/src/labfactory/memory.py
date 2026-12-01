@@ -98,6 +98,14 @@ def is_shared_lab(store: Store, lab_id: str) -> bool:
     return False
 
 
+def require_own_memory(store: Store, lab_id: str) -> None:
+    """Refuse lab-wide memory in a shared or built-in lab, whose projects keep memory to themselves."""
+    if is_shared_lab(store, lab_id):
+        raise LabMemoryError(
+            f"Lab {lab_id} is shared by unrelated projects, so its memory stays with each project. It has no "
+            "stewards and takes no hand-added items. Register a lab for the project to keep lab memory.")
+
+
 def stewards(db: sqlite3.Connection, lab_id: str) -> list[str]:
     return [row[0] for row in db.execute(
         "SELECT person FROM memory_stewards WHERE lab_id=? ORDER BY at, person", (lab_id,))]
@@ -129,6 +137,7 @@ def require_finite(value, field: str = "Numbers") -> None:
 def add_steward(store: Store, lab_id: str, person: str, actor: str) -> dict:
     person, actor = person_name(person, "steward"), person_name(actor)
     store.get_lab(lab_id)
+    require_own_memory(store, lab_id)
     with store.transaction() as db:
         current = stewards(db, lab_id)
         if current and actor not in current:
@@ -209,6 +218,7 @@ def _capture(store: Store, lab_id: str, kind: str, body: dict, actor: str, edges
              instrument_id: str | None = None) -> dict:
     actor = person_name(actor)
     lab, _ = store.get_lab(lab_id)
+    require_own_memory(store, lab_id)
     if instrument_id is not None and lab.instrument(instrument_id) is None:
         raise ContextError(f"unknown instrument {instrument_id} in lab {lab_id}")
     with store.transaction() as db:
@@ -263,6 +273,7 @@ def _review(store: Store, node: str, actor: str, decision: str, note: str, allow
     if decision != "verified" and (not isinstance(note, str) or not note.strip()):
         raise LabMemoryError("a reason is required")
     current = get_node(store.connection, node)
+    require_own_memory(store, current["lab_id"])
     require_steward(store.connection, current["lab_id"], actor)
     if current["status"] != allowed:
         raise LabMemoryError(f"only {allowed} memory can be {decision}; this node is {current['status']}")

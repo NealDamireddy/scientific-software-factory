@@ -133,7 +133,7 @@ The order reopens with its original pins, submissions and audit history. A stale
 
 Each lab keeps a memory that every project in the lab shares. It records instruments, calibrations, released procedures and apps, run outcomes, reviewer corrections, bench notes, maintenance and conventions. Rejection reasons, approved releases and run receipts are captured automatically. You add the rest by hand. A procedure released in one project can be offered to another project in the same lab, with a warning if an instrument, a maintenance record or the current calibration has changed since its release.
 
-Shared workspaces, meaning the default "Research workspace" and the built-in demo labs, keep memory per project. Cross-project reuse works only in a registered lab.
+Shared workspaces, meaning the default "Research workspace" and the built-in demo labs, keep memory per project. They have no stewards and take no hand-added notes, conventions, maintenance, calibrations or imports, so nothing in them is verified or reaches another project's drafting. Cross-project reuse works only in a registered lab.
 
 ### Observed and verified
 

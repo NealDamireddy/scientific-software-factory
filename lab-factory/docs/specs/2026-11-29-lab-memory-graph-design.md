@@ -150,7 +150,7 @@ Verified notes are lab `note` documents, so they reach procedure drafting throug
 
 ### Decided by the product owner after the builder check
 
-- **Shared and built-in labs don't share memory across projects.** The default `research-workspace` and the built-in labs (`tabular-workspace` and the simulated B12 and honey labs) keep memory per project only. Cross-project reuse applies only to projects in a registered, non-built-in lab. A seeded demo lab with two projects shows cross-project reuse.
+- **Shared and built-in labs don't share memory across projects.** The default `research-workspace` and the built-in labs (`tabular-workspace` and the simulated B12 and honey labs) keep memory per project only. They take no stewards and no hand-added items, so nothing in them becomes verified lab memory. Cross-project reuse applies only to projects in a registered, non-built-in lab. A seeded demo lab with two projects shows cross-project reuse.
 - **Calibrations are informational in this version.** They are recorded, linked to runs, and drive reuse warnings, including warnings for an expired reagent or standard lot. They do not change what B12, honey or tabular analysis compute, and they do not withhold results.
 
 ### Calls made after the builder check (author's calls, open to correction)

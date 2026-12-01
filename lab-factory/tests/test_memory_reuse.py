@@ -138,6 +138,29 @@ def test_shared_workspace_projects_do_not_share(store):
     assert memory_reuse.cross_project_candidates(store, b) == []
 
 
+
+def test_a_shared_workspace_takes_no_lab_wide_memory(store):
+    a = investigations.register(store, "Trace archive")["id"]
+    b = investigations.register(store, "Trace review")["id"]
+    shared = store.get_experiment(a)[0].lab_id
+    assert shared == store.get_experiment(b)[0].lab_id
+    with pytest.raises(memory.LabMemoryError, match="stays with each project"):
+        memory.add_steward(store, shared, "Someone", "Someone")
+    for write in (lambda: memory.add_note(store, shared, "Someone", "Project A: use 2x dilution."),
+                  lambda: memory.add_convention(store, shared, "Someone", "Label every tube.")):
+        with pytest.raises(memory.LabMemoryError, match="stays with each project"):
+            write()
+    root, _ = store.get_experiment(a)
+    store.put_experiment(replace(root, documents=(Document("worksheet", "sop", "Worksheet", "Lab notebook",
+                                                           "Record each reading."),)), allow_unassigned=True)
+    _release_procedure(store, a, "Optical handling", citations=("worksheet",))
+    node = store.connection.execute("SELECT id FROM memory_nodes WHERE lab_id=? AND kind='protocol'",
+                                    (shared,)).fetchone()["id"]
+    with pytest.raises(memory.LabMemoryError, match="stays with each project"):
+        memory.promote(store, node, "Someone")
+    lab, _ = store.lab_for_experiment(store.get_experiment(b)[0])
+    assert not [doc.id for doc in lab.documents if doc.id.startswith("memory:")]
+
 def test_investigation_waits_for_steward(store, lab):
     _change_firmware(store, lab.data)
     req = dict(project_id=lab.b, objective="Optical handling", request_id=str(uuid4()), choices={})

@@ -9,7 +9,8 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 from .context import ContextError
-from .memory import LabMemoryError, add_node, get_node, instrument_node, link, node_id, person_name
+from .memory import (LabMemoryError, add_node, get_node, instrument_node, link, node_id, person_name,
+                     require_own_memory)
 from .store import Store
 
 MAX_UPLOAD = 4 * 1024 * 1024
@@ -165,6 +166,7 @@ def import_file(store: Store, lab_id: str, actor: str, filename: str, data: byte
     if len(data) > MAX_UPLOAD:
         raise ContextError("Instrument files can be at most 4 MB.")
     lab, _ = store.get_lab(lab_id)
+    require_own_memory(store, lab_id)
     if instrument_id is not None and lab.instrument(instrument_id) is None:
         raise ContextError(f"unknown instrument {instrument_id} in lab {lab_id}")
     if vendor:
