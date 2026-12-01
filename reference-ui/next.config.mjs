@@ -9,7 +9,7 @@ export default {
   ...(process.env.LABFACTORY_API_ORIGIN && process.env.LABFACTORY_STATIC_WORKSPACE !== "1" ? {
     async rewrites() {
       const upstream = new URL(process.env.LABFACTORY_API_ORIGIN).origin;
-      return { fallback: ["/api/:path*", "/examples/tabular/:path*", "/evolve/:path*", "/style.css", "/mcp"].map(
+      return { fallback: ["/api/:path*", "/examples/tabular/:path*", "/style.css", "/mcp"].map(
         source => ({ source, destination: upstream + source })) };
     },
   } : {}),
