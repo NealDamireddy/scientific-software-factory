@@ -18,6 +18,8 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
+import httpx
+
 from . import library, method_sources, source_drafter
 from .method_sources import Candidate, SourceText, fetch
 from .workorders import WorkOrders
@@ -36,7 +38,10 @@ def _log(message: str) -> None:
 
 
 def _failure(exc: Exception) -> str:
-    return " ".join(f"{type(exc).__name__}: {exc}".split())
+    """The exception type, and the status for an HTTP error. Never str(exc): request URLs carry the query."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"{type(exc).__name__} {exc.response.status_code}"
+    return type(exc).__name__
 
 
 def enabled() -> bool:

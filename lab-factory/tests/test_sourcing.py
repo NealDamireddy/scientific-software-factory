@@ -241,7 +241,21 @@ def test_outage_does_not_record_tier2_attempt(job, monkeypatch, capsys):
     row = _job_row(job["work_order_id"])
     assert row["source_tier"] is None and row["stage"] == "sourcing"
     logged = capsys.readouterr().err
-    assert "downdb search failed: ConnectTimeout: down" in logged and "filter transmittance" not in logged
+    assert "downdb search failed: ConnectTimeout" in logged and "filter transmittance" not in logged
+
+
+def test_search_failure_log_omits_query(job, db, monkeypatch, capsys):
+    class ErrorDB(FakeDB):
+        NAME = "errordb"
+
+        def search(self, client, query, limit=8):
+            request = httpx.Request("GET", "https://errordb.example/search", params={"query": query})
+            httpx.Response(500, request=request).raise_for_status()  # its message carries the request URL
+    monkeypatch.setattr(method_sources, "enabled", lambda: [ErrorDB(), db])
+    _search(job, queries=["secret filter query"])
+    logged = capsys.readouterr().err
+    assert "errordb search failed: HTTPStatusError 500" in logged
+    assert "secret" not in logged and "filter" not in logged
 
 
 def test_partial_outage_still_searches(job, db, monkeypatch):
