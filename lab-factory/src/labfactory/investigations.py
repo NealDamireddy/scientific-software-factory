@@ -249,14 +249,14 @@ def _terms(text):
 
 
 def _library_entries(store, lab_id, brief, objective, taken=frozenset()):
-    """Entries to pin: visible text for the matched catalog findings, then the lab's own contributed titles."""
+    """Entries to pin: visible text for the matched catalog findings, then the lab's own contributed or fetched titles."""
     try:
         ids = [row["id"] for row in ((brief or {}).get("reference_library") or {}).get("findings", [])]
         catalog = texts.visible(store, lab_id, ids)
         entries = [catalog[i] for i in ids if i in catalog]
         wanted = _terms(objective)
         ranked = sorted(((len(wanted & _terms(e["title"])), e) for e in texts.visible(store, lab_id).values()
-                         if e["source_id"].startswith("contributed-")), key=lambda p: (-p[0], p[1]["title"]))
+                         if e["source_id"].startswith(("contributed-", "fetched-"))), key=lambda p: (-p[0], p[1]["title"]))
         entries += [e for count, e in ranked if count >= 2][:3]
         chosen, size = [], 0
         for entry in entries:
