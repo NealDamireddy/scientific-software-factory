@@ -75,13 +75,15 @@ def _no_submission(store, order_id):
 def test_claim_returns_a_serializable_job(store):
     order_id = _start(store)
     job = source_drafter.claim(store)
-    assert set(job) == {"work_order_id", "token", "lab", "experiment", "context"}
+    assert set(job) == {"work_order_id", "token", "stage", "source_tier", "lab", "experiment", "context"}
+    assert job["stage"] == "authoring" and job["source_tier"] is None
     assert job["work_order_id"] == order_id
     json.dumps(job)
     lab, exp = WorkOrders(store).pinned_context(order_id)
     assert lab_from_dict(job["lab"]) == lab
     assert experiment_from_dict(job["experiment"], allow_unassigned=True) == exp
-    assert source_drafter.job_state(store, order_id) == {"state": "running", "attempts": 0, "error": None, "retry_in": 0}
+    assert source_drafter.job_state(store, order_id) == {"state": "running", "stage": "authoring", "attempts": 0,
+                                                         "error": None, "retry_in": 0}
     assert source_drafter.claim(store) is None
 
 
@@ -146,13 +148,14 @@ def test_fail_releases_the_lease_and_counts_the_attempt(store):
     order_id = _start(store)
     job = source_drafter.claim(store)
     state = source_drafter.fail(store, order_id, "stale", "ignored")
-    assert state == {"state": "running", "attempts": 0, "error": None, "retry_in": 0}
+    assert state == {"state": "running", "stage": "authoring", "attempts": 0, "error": None, "retry_in": 0}
     state = source_drafter.fail(store, order_id, job["token"], "boom " * 200)
-    assert state == {"state": "queued", "attempts": 1, "error": ("boom " * 200)[:500], "retry_in": 0}
+    assert state == {"state": "queued", "stage": "authoring", "attempts": 1, "error": ("boom " * 200)[:500],
+                     "retry_in": 0}
     assert len(state["error"]) == 500
     assert source_drafter.claim(store)["work_order_id"] == order_id
     assert source_drafter.fail(store, order_id, job["token"], "late") == \
-        {"state": "running", "attempts": 1, "error": ("boom " * 200)[:500], "retry_in": 0}
+        {"state": "running", "stage": "authoring", "attempts": 1, "error": ("boom " * 200)[:500], "retry_in": 0}
 
 
 @pytest.mark.usefixtures("no_spacing")
@@ -162,12 +165,13 @@ def test_three_failures_stop_further_claims(store):
         job = source_drafter.claim(store)
         assert job["work_order_id"] == order_id
         state = source_drafter.fail(store, order_id, job["token"], f"error {round_}")
-    assert state == {"state": "failed", "attempts": 3, "error": "error 2", "retry_in": 0}
+    assert state == {"state": "failed", "stage": "authoring", "attempts": 3, "error": "error 2", "retry_in": 0}
     assert source_drafter.job_state(store, order_id)["state"] == "failed"
     assert source_drafter.next_job(store) is None
     assert source_drafter.claim(store) is None
     assert source_drafter.claim(store, order_id) is None
-    assert source_drafter.retry(store, order_id) == {"state": "queued", "attempts": 0, "error": None, "retry_in": 0}
+    assert source_drafter.retry(store, order_id) == {"state": "queued", "stage": "authoring", "attempts": 0,
+                                                     "error": None, "retry_in": 0}
     assert source_drafter.claim(store, order_id)["work_order_id"] == order_id
 
 
@@ -203,7 +207,8 @@ def test_complete_counts_a_failure_and_still_raises(store, monkeypatch):
     monkeypatch.setattr(source_drafter, "generate", unavailable)
     with pytest.raises(source_drafter.DraftUnavailable):
         source_drafter.complete(lambda op, write=False: op(store), first_draft.detail(store, order_id))
-    assert source_drafter.job_state(store, order_id) == {"state": "queued", "attempts": 1, "error": "down", "retry_in": 0}
+    assert source_drafter.job_state(store, order_id) == {"state": "queued", "stage": "authoring", "attempts": 1,
+                                                         "error": "down", "retry_in": 0}
     assert source_drafter.next_job(store) == order_id
 
 
@@ -253,7 +258,7 @@ def test_fail_with_an_old_token_cannot_touch_a_retaken_lease(store):
     new = source_drafter.claim(store)
     assert new["token"] != old["token"]
     state = source_drafter.fail(store, order_id, old["token"], "late")
-    assert state == {"state": "running", "attempts": 0, "error": None, "retry_in": 0}
+    assert state == {"state": "running", "stage": "authoring", "attempts": 0, "error": None, "retry_in": 0}
     row = store.connection.execute("SELECT token FROM procedure_author_jobs WHERE work_order_id=?",
                                    (order_id,)).fetchone()
     assert row["token"] == new["token"]
@@ -320,7 +325,7 @@ def _refused_without_a_trace(store, order_id, job, outcome, message):
     assert WorkOrders(store).get(order_id).status == "in_progress"
     # The worker reports the refusal, so the attempt is counted and the draft is queued again.
     assert source_drafter.fail(store, order_id, job["token"], "refused") == \
-        {"state": "queued", "attempts": 1, "error": "refused", "retry_in": 0}
+        {"state": "queued", "stage": "authoring", "attempts": 1, "error": "refused", "retry_in": 0}
 
 
 FAILING_DECISION = [{"index": 1, "steps": [1], "passed": False, "reason": "The step ignores the decision."}]
@@ -466,8 +471,8 @@ def test_retry_in_is_zero_while_running_and_once_failed(store):
     source_drafter.fail(store, order_id, source_drafter.claim(store)["token"], "boom")
     _age_failure(store, order_id, 300)
     job = source_drafter.claim(store)
-    assert source_drafter.job_state(store, order_id) == {"state": "running", "attempts": 1, "error": "boom",
-                                                         "retry_in": 0}
+    assert source_drafter.job_state(store, order_id) == {"state": "running", "stage": "authoring", "attempts": 1,
+                                                         "error": "boom", "retry_in": 0}
     state = source_drafter.fail(store, order_id, job["token"], "boom")
     assert state["retry_in"] > 0
     for _ in range(source_drafter.MAX_ATTEMPTS - 2):

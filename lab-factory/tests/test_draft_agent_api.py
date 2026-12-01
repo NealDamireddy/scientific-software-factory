@@ -119,7 +119,7 @@ def test_fail_counts_the_attempt(store):
     tools = AgentTools(store)
     job = tools.claim_procedure_draft("Bench worker")["job"]
     assert tools.fail_procedure_draft("Bench worker", order_id, job["token"], "boom") == \
-        {"state": "queued", "attempts": 1, "error": "boom", "retry_in": 0}
+        {"state": "queued", "stage": "authoring", "attempts": 1, "error": "boom", "retry_in": 0}
 
 
 def test_fail_after_the_draft_was_recorded_still_returns_an_object(store):
@@ -182,7 +182,7 @@ def test_hosted_tools_require_the_callers_own_name(hosted):
             assert "error" in await call(session, "submit_procedure_draft", {"worker": "agent-a", **args, "outcome": huge})
             with Store(path) as store:
                 assert _submission(store, order_id) is None
-                assert source_drafter.job_state(store, order_id) == {"state": "running", "attempts": 0, "error": None, "retry_in": 0}
+                assert source_drafter.job_state(store, order_id) == {"state": "running", "stage": "authoring", "attempts": 0, "error": None, "retry_in": 0}
             done = await call(session, "submit_procedure_draft", {"worker": "agent-a", **args, "outcome": outcome})
             assert done["work_order_id"] == order_id
             assert await call(session, "claim_procedure_draft", {"worker": "agent-a"}) == {"job": None}
@@ -254,7 +254,7 @@ def test_a_second_agent_cannot_submit_or_fail_another_agents_claim(store):
     refused = second.submit_procedure_draft("agent-b", order_id, job["token"], outcome)
     assert refused == {"error": "This draft is held by another worker."}
     assert _submission(store, order_id) is None
-    held = {"state": "running", "attempts": 0, "error": None, "retry_in": 0}
+    held = {"state": "running", "stage": "authoring", "attempts": 0, "error": None, "retry_in": 0}
     assert second.fail_procedure_draft("agent-b", order_id, job["token"], "sabotage") == held
     assert source_drafter.job_state(store, order_id) == held
     done = first.submit_procedure_draft("agent-a", order_id, job["token"], outcome)

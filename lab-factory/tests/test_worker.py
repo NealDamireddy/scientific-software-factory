@@ -366,7 +366,7 @@ def test_a_submit_that_never_gets_through_counts_one_attempt(store, monkeypatch,
     assert authored == [1] and len(reconnect.opened) == 2
     assert first.calls.count("fail_procedure_draft") == 1
     assert all("fail_procedure_draft" not in s.calls for s in later)
-    assert job_state(store, order_id) == {"state": "queued", "attempts": 1, "retry_in": 0,
+    assert job_state(store, order_id) == {"state": "queued", "stage": "authoring", "attempts": 1, "retry_in": 0,
                                           "error": "The draft could not be delivered: OSError"}
     assert WorkOrders(store).submission(order_id) is None
     assert "secret" not in capsys.readouterr().err
@@ -379,7 +379,7 @@ def test_nothing_is_counted_when_the_site_cannot_be_reached_at_all(store, monkey
     reconnect = reconnecting(*later)
     assert run(worker.draft_step(first, "Bench worker", reconnect)) == "failed"
     assert delays == [2, 10, 2, 10] and len(reconnect.opened) == 4
-    assert job_state(store, order_id) == {"state": "running", "attempts": 0, "error": None, "retry_in": 0}
+    assert job_state(store, order_id) == {"state": "running", "stage": "authoring", "attempts": 0, "error": None, "retry_in": 0}
     assert f"could not report the failure of {order_id}" in capsys.readouterr().err
 
 
@@ -813,7 +813,7 @@ def test_a_worker_that_is_not_signed_in_makes_no_tool_call_of_any_kind(store, se
     drive(interval=5, ready=lambda: False, stop=lambda: clock.value >= 400)
     assert sessions == [] and handed == []
     assert not workers.any_active(store)
-    assert job_state(store, order_id) == {"state": "queued", "attempts": 0, "error": None, "retry_in": 0}
+    assert job_state(store, order_id) == {"state": "queued", "stage": "authoring", "attempts": 0, "error": None, "retry_in": 0}
     assert clock.slept and set(clock.slept) == {30}
 
 

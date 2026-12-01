@@ -99,9 +99,15 @@ def generate(context, feedback=None):
                                "Check the worker's Codex CLI sign-in.") from exc
 
 
-def register(store, order_id):
+STAGES = ("sourcing", "authoring")
+
+
+def register(store, order_id, *, stage: str = "authoring"):
+    if stage not in STAGES:
+        raise ValueError(f"Unknown draft stage {stage!r}.")
     WorkOrders(store).claim(order_id, WORKER)
-    store.connection.execute("INSERT INTO procedure_author_jobs(work_order_id) VALUES (?)", (order_id,))
+    store.connection.execute("INSERT INTO procedure_author_jobs(work_order_id, stage) VALUES (?, ?)",
+                             (order_id, stage))
     store.connection.execute("INSERT INTO procedure_decision_evidence(work_order_id) VALUES (?)", (order_id,))
 
 
@@ -127,11 +133,17 @@ def _context(store, order_id):
 
 
 def _acquire(store, order_id, token):
-    if store.connection.execute("SELECT 1 FROM procedure_author_jobs WHERE work_order_id=?",
-                                (order_id,)).fetchone() is None:
+    """Lease the job and return (stage, source_tier, work), where work is the sourcing or authoring context."""
+    job = store.connection.execute("SELECT stage, source_tier FROM procedure_author_jobs WHERE work_order_id=?",
+                                   (order_id,)).fetchone()
+    if job is None:
         return None
     # Build the context first: if it cannot be built, no lease is written that no worker would receive.
-    work = _context(store, order_id)
+    if job["stage"] == "sourcing":
+        from . import sourcing
+        work = sourcing.claim_context(store, order_id)
+    else:
+        work = _context(store, order_id)
     changed = store.connection.execute(
         """UPDATE procedure_author_jobs SET token=?, expires=unixepoch()+?
            WHERE work_order_id=? AND (token IS NULL OR expires < unixepoch())
@@ -140,7 +152,7 @@ def _acquire(store, order_id, token):
            AND COALESCE((SELECT unixepoch(updated_at) FROM procedure_author_failures WHERE work_order_id=?), 0)
                + ? <= unixepoch()""",
         (token, TIMEOUT * 16 + 60, order_id, order_id, order_id, MAX_ATTEMPTS, order_id, RETRY_AFTER))
-    return work if changed.rowcount == 1 else None
+    return (job["stage"], job["source_tier"], work) if changed.rowcount == 1 else None
 
 
 def _problems(candidate, lab, exp, context):
@@ -312,7 +324,10 @@ def _other_claimant(store, order_id, worker):
 
 
 def claim(store, order_id=None, worker=None):
-    """Lease one draft and return everything a worker needs to author it, as plain JSON.
+    """Lease one draft and return everything a worker needs for its stage, as plain JSON.
+
+    A sourcing job carries only what is needed to look for sources; an authoring job carries the pinned
+    lab, experiment and author context, and the tier its sources came from.
 
     A named worker is recorded as the claimant; only it may then commit or fail the draft.
     Without an order id, a draft whose context cannot be built is counted as one failed attempt and the next
@@ -337,15 +352,19 @@ def claim(store, order_id=None, worker=None):
         if work is None:
             return None
         _record_claimant(store, candidate, worker)
+        stage, source_tier, work = work
+        if stage == "sourcing":
+            return {"work_order_id": candidate, "token": token, "stage": stage, "context": work}
         lab, exp, context = work
-        return {"work_order_id": candidate, "token": token, "lab": to_dict(lab), "experiment": to_dict(exp),
+        return {"work_order_id": candidate, "token": token, "stage": stage, "source_tier": source_tier,
+                "lab": to_dict(lab), "experiment": to_dict(exp),
                 "context": json.loads(json.dumps(context, allow_nan=False))}
     return None
 
 
 def job_state(store, order_id):
     row = store.connection.execute(
-        """SELECT j.token IS NOT NULL AND j.expires >= unixepoch() AS leased,
+        """SELECT j.token IS NOT NULL AND j.expires >= unixepoch() AS leased, j.stage,
                   COALESCE(f.attempts, 0) AS attempts, f.error,
                   COALESCE(unixepoch(f.updated_at), 0) + ? - unixepoch() AS wait
            FROM procedure_author_jobs j LEFT JOIN procedure_author_failures f ON f.work_order_id = j.work_order_id
@@ -354,7 +373,7 @@ def job_state(store, order_id):
     if row is None:
         return None
     state = "failed" if row["attempts"] >= MAX_ATTEMPTS else "running" if row["leased"] else "queued"
-    return {"state": state, "attempts": row["attempts"], "error": row["error"],
+    return {"state": state, "stage": row["stage"], "attempts": row["attempts"], "error": row["error"],
             "retry_in": max(0, row["wait"]) if state == "queued" else 0}
 
 
