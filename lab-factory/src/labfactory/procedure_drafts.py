@@ -25,6 +25,18 @@ INSTRUCTIONS = (
 )
 
 
+# Source finding sets this tier, and only this tier, when it found nothing to draft from.
+UNSOURCED_TIER = 4
+UNSOURCED_RULE = "Unsourced steps are allowed only after source finding found nothing."
+
+
+def source_tier(store, order_id):
+    """The tier source finding settled on for this order; None for an order without a draft job."""
+    row = store.connection.execute("SELECT source_tier FROM procedure_author_jobs WHERE work_order_id=?",
+                                   (order_id,)).fetchone()
+    return row["source_tier"] if row else None
+
+
 def passages(lab, experiment):
     """Stable passage numbers within a pinned document, including long single-line records."""
     for doc in (*lab.documents, *experiment.documents):
@@ -94,6 +106,10 @@ def evidence_checks(procedure, lab, experiment, *, required):
     indexed = {(p["document"], p["passage"]): p["text"] for p in passages(lab, experiment)}
     results = []
     for index, step in enumerate(procedure.steps, 1):
+        if step.unsourced:
+            results.append(CheckResult(f"step {index}: unsourced", True,
+                                       "No source found. A reviewer must confirm this step."))
+            continue
         if not required and not step.evidence:
             continue
         issues = []

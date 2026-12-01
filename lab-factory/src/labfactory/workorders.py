@@ -178,6 +178,9 @@ class WorkOrders:
                 return procedure_drafts.question_check(data)
             procedure = parse_artifact(order.kind, data)
             results = check_artifact(procedure, lab, exp)
+            if any(step.unsourced for step in procedure.steps) and not (
+                    draft and procedure_drafts.source_tier(self.store, order.id) == procedure_drafts.UNSOURCED_TIER):
+                results.append(CheckResult("unsourced steps", False, procedure_drafts.UNSOURCED_RULE))
             if draft or any(step.evidence for step in procedure.steps):
                 results.extend(procedure_drafts.evidence_checks(procedure, lab, exp, required=bool(draft)))
             if draft:

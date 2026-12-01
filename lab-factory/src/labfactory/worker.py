@@ -116,7 +116,9 @@ async def draft_step(session, worker, reconnect=None):
     try:
         lab = lab_from_dict(job["lab"])
         experiment = experiment_from_dict(job["experiment"], allow_unassigned=True)
-        outcome = await asyncio.to_thread(source_drafter.author, lab, experiment, job["context"])
+        unsourced = job.get("source_tier") == source_drafter.UNSOURCED_TIER
+        draft = source_drafter.author_unsourced if unsourced else source_drafter.author
+        outcome = await asyncio.to_thread(draft, lab, experiment, job["context"])
     except Exception as exc:
         error = str(exc) or type(exc).__name__
         _log(f"{order_id} failed: {error}")

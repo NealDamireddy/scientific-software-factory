@@ -249,6 +249,10 @@ def saved_checks(store, order_id, candidate):
                                    (order_id,)).fetchone()
     if row is None:
         return []  # Earlier orders predate decision review.
-    if row["artifact_digest"] != canonical_digest(candidate) or not row["review"]:
+    # The digest binds the artifact to the one submit_procedure_draft recorded, unsourced or not.
+    matched = row["artifact_digest"] == canonical_digest(candidate)
+    if matched and row["input_kind"] == "unsourced":
+        return [CheckResult("decision review", True, "No sources: reviewer sign-off required.")]
+    if not matched or not row["review"]:
         return [CheckResult("decision review", False, "This draft requires a matching decision review.")]
     return checks(candidate, json.loads(row["plan"]), json.loads(row["review"]))

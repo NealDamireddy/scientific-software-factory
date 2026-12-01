@@ -76,7 +76,8 @@ def coverage_checks(procedure, lab, experiment, report):
 
 
 def saved_checks(store, order_id, data, procedure, lab, experiment):
-    if not paper_ids(lab, experiment):
+    # An unsourced draft can attribute nothing; WorkOrders._check decides whether it is allowed at all.
+    if not paper_ids(lab, experiment) or any(step.unsourced for step in procedure.steps):
         return []
     row = store.connection.execute(
         """SELECT r.report FROM procedure_author_jobs j LEFT JOIN procedure_paper_reviews r
