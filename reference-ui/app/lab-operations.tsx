@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { mountReviewer } from "../../lab-factory/public/app.js";
 import { workerSkills, type ExtensionState } from "./extension-model";
-import reviewerDocument from "../../lab-factory/public/index.html?reviewer-template";
+import reviewerDocument from "../../lab-factory/templates/reviewer.html?reviewer-template";
 
 export const labViews: Record<string, string> = {
   orders: "Work orders", order: "Submission review", references: "Reference library",
