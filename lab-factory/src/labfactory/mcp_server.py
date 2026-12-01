@@ -3,13 +3,19 @@
 from mcp.server.fastmcp import FastMCP
 from pydantic import StrictInt
 
-from . import reference_resources
+from . import reference_resources, sourcing
 from .agent import AgentTools
 from .store import Store
 
 
 def build_server(db_path: str) -> FastMCP:
     server = FastMCP("Lab Factory")
+
+    # Source finding runs several short transactions with network calls between them; each opens the database.
+    def run_store(operation, *, write=False):
+        with Store(db_path) as store:
+            with store.transaction() if write else store.read_transaction():
+                return operation(store)
 
     @server.tool()
     def list_work_orders(status: str = "open") -> list[dict] | dict:
@@ -58,6 +64,17 @@ def build_server(db_path: str) -> FastMCP:
         """Release a leased draft and count one failed attempt."""
         with Store(db_path) as store:
             return AgentTools(store).fail_procedure_draft(worker, work_order_id, token, error)
+
+    @server.tool()
+    def search_method_sources(worker: str, work_order_id: str, token: str, tier: int,
+                              queries: list[str] = [], urls: list[str] = []) -> dict:
+        """Search method databases (tier 2, 1 to 3 queries) or check web pages (tier 3, up to 3 https URLs) for a draft that is finding sources."""
+        return sourcing.search(run_store, worker, work_order_id, token, tier, queries=queries, urls=urls)
+
+    @server.tool()
+    def submit_procedure_sources(worker: str, work_order_id: str, token: str, tier: int, picks: list[str]) -> dict:
+        """Attach up to 3 candidates found by search_method_sources at this tier; an empty list records that none fit."""
+        return sourcing.submit(run_store, worker, work_order_id, token, tier, picks)
 
     @server.tool()
     def get_lab_memory(lab_id: str, node_id: str = "", kind: str = "") -> dict:

@@ -1,9 +1,17 @@
 """Intake queues source finding when a question has no method text."""
 
+import json
+from pathlib import Path
+
 import pytest
+from starlette.testclient import TestClient
 
 from labfactory import first_draft, library, source_drafter, workers
+from labfactory.hosted import application
+from labfactory.hosted_storage import run_store
 from labfactory.workorders import WorkOrders
+
+FILTERS = Path(__file__).parent / "fixtures" / "procedure_drafts" / "filters.json"
 
 
 @pytest.fixture
@@ -62,3 +70,26 @@ def test_detail_lists_attached_sources_after_submit(store, local, question_only)
     assert result["state"] == "drafting" and result["source_tier"] == 2
     assert result["attached_sources"] == [{"title": "Filter method", "origin": "https://fakedb.example/A1",
                                            "connector": "fakedb", "licence": "CC BY"}]
+
+
+@pytest.mark.sourcing
+def test_queued_source_finding_is_accepted_not_created(local, monkeypatch, question_only):
+    monkeypatch.setenv("LABFACTORY_PUBLIC_REVIEW", "1")
+    monkeypatch.setenv("LABFACTORY_AGENTS", "{}")
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
+    with TestClient(application, base_url="http://localhost", headers={"Origin": "http://localhost"}) as client:
+        response = client.post("/api/procedure-drafts", json=question_only)
+    assert response.status_code == 202 and response.json()["state"] == "finding_sources"
+
+
+@pytest.mark.sourcing
+def test_finish_drafts_skips_a_draft_that_is_finding_sources(local, monkeypatch, question_only, finish_drafts):
+    sourcing_id = run_store(lambda s: first_draft.start(s, "Reviewer", question_only), write=True)["order"]["id"]
+    drafting_id = run_store(lambda s: first_draft.start(s, "Reviewer", json.loads(FILTERS.read_text())),
+                            write=True)["order"]["id"]
+    completed = []
+    monkeypatch.setattr(source_drafter, "complete",
+                        lambda run, pending: completed.append(pending["order"]["id"]) or {"state": "needs_input"})
+    assert finish_drafts(run_store) == [drafting_id] and completed == [drafting_id]
+    assert run_store(lambda s: first_draft.detail(s, sourcing_id))["state"] == "finding_sources"

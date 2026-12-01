@@ -29,8 +29,12 @@ def run_worker(
     failure_message: Callable[[subprocess.CompletedProcess], str],
     include_version: bool = False,
     temp_prefix: str | None = None,
+    web_search: bool = False,
 ) -> WorkerResponse:
-    """Run one tool-free request in a fresh directory and read its JSON answer."""
+    """Run one request in a fresh directory and read its JSON answer.
+
+    The request has no tools, except live web search when `web_search` is true.
+    """
     with tempfile.TemporaryDirectory(prefix=temp_prefix) as scratch:
         work = Path(scratch)
         (work / "schema.json").write_text(schema_json)
@@ -42,7 +46,8 @@ def run_worker(
         command = [
             "codex", "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral",
             "--skip-git-repo-check", "--sandbox", "read-only", "-c", 'approval_policy="never"',
-            "-c", 'web_search="disabled"', "--disable", "shell_tool", "--disable", "unified_exec",
+            "-c", 'web_search="live"' if web_search else 'web_search="disabled"',
+            "--disable", "shell_tool", "--disable", "unified_exec",
             "--disable", "apps", "--disable", "plugins", "--disable", "skill_search",
             "--output-schema", "schema.json", "--output-last-message", "answer.json", "-",
         ]

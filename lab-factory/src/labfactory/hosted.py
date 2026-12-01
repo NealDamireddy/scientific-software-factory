@@ -470,7 +470,8 @@ async def automatic_procedure(request):
         return first_draft.answer(store, reviewer, order_id, data)
 
     result = await run_in_threadpool(run_store, write, write=True)
-    return _response(result, 202 if result["state"] == "drafting" else 201)
+    # Queued work (finding sources, then drafting) is accepted, not yet created.
+    return _response(result, 202 if result["state"] in ("drafting", "finding_sources") else 201)
 
 
 async def procedure_retry(request):
