@@ -1,0 +1,8 @@
+{"payload": {"id": 30756, "uri": "caffeine-assay-baaciaaw", "title": "Caffeine assay by UV",
+ "url": "https://www.protocols.io/view/caffeine-assay-baaciaaw", "published_on": 1586383032,
+ "description": "Quick caffeine assay.", "materials_text": "- Water\n- Quartz cuvette",
+ "steps": [
+  {"id": 1, "guid": "A1", "previous_id": null, "step": "Degas the sample."},
+  {"id": 2, "guid": "A2", "previous_id": 1, "step": "Dilute 1:50 with water."},
+  {"id": 3, "guid": "A3", "previous_id": 2, "step": "Read absorbance at 273 nm."}
+ ]}, "status_code": 0}

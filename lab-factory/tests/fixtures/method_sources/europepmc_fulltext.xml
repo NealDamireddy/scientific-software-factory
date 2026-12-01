@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xml:lang="en" article-type="research-article"><front>
+<journal-meta><journal-title-group><journal-title>Bioinformatics Advances</journal-title></journal-title-group></journal-meta>
+<article-meta><article-id pub-id-type="pmcid">PMC13661006</article-id>
+<title-group><article-title>Caffeine determination in soft drinks by UV spectrophotometry</article-title></title-group>
+<permissions><copyright-statement>The Author(s) 2026.</copyright-statement><license><license-p>Open Access under the <ext-link xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://creativecommons.org/licenses/by/4.0/" ext-link-type="uri">Creative Commons Attribution License</ext-link>, which permits reuse.</license-p></license></permissions>
+<abstract id="abstract1"><title>Abstract</title><sec id="s1"><title>Motivation</title><p>Caffeine is measured by absorbance at 273 nm.</p></sec></abstract></article-meta></front>
+<body>
+<sec id="sec1"><title>1 Introduction</title><p>Caffeine is widely consumed in soft drinks.</p></sec>
+<sec id="sec2" sec-type="methods"><title>2 Materials and methods</title><p>Degas the sample, then dilute it 1:50 with water.</p><sec id="sec2a"><title>2.1 Measurement</title><p>Read absorbance at 273 nm against a water blank.</p></sec></sec>
+<sec id="sec3"><title>3 Results</title><p>Absorbance was linear up to 1.0 AU.</p></sec>
+<sec id="sec4"><title>4 Discussion</title><p>The discussion paragraph argues the method is cheap.</p></sec>
+</body></article>

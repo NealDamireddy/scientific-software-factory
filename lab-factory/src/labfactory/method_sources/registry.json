@@ -1,0 +1,4 @@
+[
+  {"name": "europepmc", "label": "Europe PMC", "kind": "paper", "env": null},
+  {"name": "protocolsio", "label": "protocols.io", "kind": "note", "env": "LABFACTORY_PROTOCOLSIO_TOKEN"}
+]
