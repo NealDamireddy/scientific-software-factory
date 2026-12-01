@@ -422,3 +422,55 @@ def test_the_cli_backfills_a_hosted_database_once(orders, store, monkeypatch, ca
     assert counts["skipped"] >= 1 and counts["runs"] == 1
     runs = "SELECT COUNT(*) FROM memory_nodes WHERE kind='run'"
     assert run_store(lambda s: s.connection.execute(runs).fetchone()[0]) == 1
+
+
+def test_a_late_hosted_backfill_keeps_changes_made_after_a_release(tmp_path, monkeypatch, uvvis_lab_dict):
+    import sqlite3
+    from labfactory import memory_capture, memory_reuse
+    from labfactory.hosted_storage import run_store
+    from labfactory.store import Store
+    path = str(tmp_path / "hosted.db")
+    with Store(path) as store:
+        store.put_lab(lab_from_dict(uvvis_lab_dict))
+        a = investigations.register(store, "Vitamin study", lab_id=LAB)["id"]
+        b = investigations.register(store, "Riboflavin study", lab_id=LAB)["id"]
+        orders = WorkOrders(store)
+        order = orders.create(a, "procedure", "Optical handling").id
+        orders.claim(order, "Author")
+        assert orders.submit(order, "Author", {"steps": [{"text": "Record the reading.",
+                                                          "citations": ["sop-cuvette"]}]}).passed
+        orders.approve(order, "Reviewer", 1)
+        store.connection.execute("UPDATE events SET at='2026-11-01 09:00:00' WHERE event='approved'")
+        _drop_memory(store)  # A database from before lab memory.
+    monkeypatch.setenv("LABFACTORY_LOCAL_DB", path)
+
+    def portal_work(s):  # After the deploy and before the operator's backfill.
+        memory.add_steward(s, LAB, "PI", "PI")
+        memory.add_maintenance(s, LAB, "uvvis-1", "Tech", "Replaced the deuterium lamp.")
+        calibration = memory.add_calibration(s, LAB, "uvvis-1", "Tech", {
+            "performed_at": "2026-11-20", "performed_by": "Tech", "curve": {"slope": 1.0}})
+        memory.promote(s, calibration["id"], "PI")
+        s.connection.execute("UPDATE memory_nodes SET created_at='2026-11-30 10:00:00'")
+        s.connection.execute("UPDATE memory_reviews SET at='2026-11-30 10:00:00'")
+    run_store(portal_work, write=True)
+    run_store(memory_capture.backfill, write=True)
+
+    codes = {w["code"] for w in run_store(lambda s: memory_reuse.warnings_for(s, order))}
+    assert codes and "no_release_basis" not in codes
+    assert any("calibration" in code for code in codes) and any("maint" in code for code in codes), codes
+    reuse = run_store(lambda s: [c["reuse"] for c in memory_reuse.cross_project_candidates(s, b) if c["id"] == order])
+    assert reuse == ["needs_decision"]
+
+
+def test_the_backfill_stops_when_its_transaction_ends(orders, store, monkeypatch):
+    from labfactory import memory_capture
+    from labfactory.store import TransactionLost
+    _history(store)
+
+    def lost(store, *args):
+        store.connection.execute("ROLLBACK")  # As a dropped Turso session or a full disk would.
+        raise RuntimeError("connection lost")
+    monkeypatch.setattr(memory_capture, "on_release", lost)
+    store.connection.execute("BEGIN")
+    with pytest.raises(TransactionLost):
+        memory_capture.backfill(store)

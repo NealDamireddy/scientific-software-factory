@@ -23,6 +23,10 @@ class NotFound(LookupError):
     """The requested record or revision does not exist."""
 
 
+class TransactionLost(sqlite3.OperationalError):
+    """The open transaction ended inside a savepoint, so its earlier writes are gone too."""
+
+
 _SCHEMA = {
     "research_app_projects": """
     CREATE TABLE IF NOT EXISTS research_app_projects (app_id TEXT PRIMARY KEY, project_id TEXT NOT NULL)""",
@@ -455,12 +459,15 @@ class Store:
         try:
             yield self.connection
         except BaseException:
-            self.connection.execute(f"ROLLBACK TO {name}")
+            try:
+                self.connection.execute(f"ROLLBACK TO {name}")
+            except self.storage_errors as exc:
+                raise TransactionLost(f"The transaction ended inside savepoint {name}") from exc
             if hasattr(self, "_rollback_only"):
                 self._rollback_only = rollback_only
-            raise
-        finally:
             self.connection.execute(f"RELEASE {name}")
+            raise
+        self.connection.execute(f"RELEASE {name}")
 
     def _append_revision(self, kind: str, record_id: str, data: dict) -> Revision:
         latest = self.connection.execute(

@@ -64,7 +64,7 @@ Lab memory starts empty on a hosted database. A request never replays history in
 TURSO_DATABASE_URL=… TURSO_AUTH_TOKEN=… uv run --locked labfactory memory backfill --hosted
 ```
 
-Use `BLOB_READ_WRITE_TOKEN=…` instead for a Blob store. The command prints how many rows it replayed and skipped; running it again changes nothing.
+Use `BLOB_READ_WRITE_TOKEN=…` instead for a Blob store, or `LABFACTORY_LOCAL_DB=…` for a local hosted-mode database. Each release and run is recorded as of when it happened, so calibrations and maintenance entered before the backfill still count as changes since then. The command holds the database's write lock until it finishes, so run it when the site is quiet. It prints how many rows it replayed and skipped; running it again changes nothing.
 
 ## Production configuration
 

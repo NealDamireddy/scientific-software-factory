@@ -322,12 +322,19 @@ def retire(store: Store, node: str, actor: str, reason: str) -> dict:
         return get_node(db, node)
 
 
-def current_calibration(db: sqlite3.Connection, lab_id: str, instrument_id: str) -> str | None:
+def current_calibration(db: sqlite3.Connection, lab_id: str, instrument_id: str,
+                        as_of: str | None = None) -> str | None:
+    """The instrument's verified calibration now, or just before ``as_of`` (a stored UTC timestamp).
+
+    Reviews in the same second as ``as_of`` don't count, so a replayed release
+    warns about a calibration it might not have used rather than hide one.
+    """
     target = node_id(lab_id, "instrument", "lab", instrument_id)
     row = db.execute(
         "SELECT n.id FROM memory_nodes n JOIN memory_edges e ON e.src=n.id AND e.kind='calibrates' "
-        "JOIN memory_reviews r ON r.node_id=n.id AND r.decision='verified' "
+        "JOIN memory_reviews r ON r.node_id=n.id AND r.decision='verified' AND (? IS NULL OR r.at < ?) "
         "WHERE e.dst=? AND n.kind='calibration' AND n.lab_id=? "
-        "AND (SELECT decision FROM memory_reviews WHERE node_id=n.id ORDER BY id DESC LIMIT 1)='verified' "
-        "ORDER BY r.id DESC LIMIT 1", (target, lab_id)).fetchone()
+        "AND (SELECT decision FROM memory_reviews WHERE node_id=n.id AND (? IS NULL OR at < ?) "
+        "ORDER BY id DESC LIMIT 1)='verified' "
+        "ORDER BY r.id DESC LIMIT 1", (as_of, as_of, target, lab_id, as_of, as_of)).fetchone()
     return row[0] if row else None

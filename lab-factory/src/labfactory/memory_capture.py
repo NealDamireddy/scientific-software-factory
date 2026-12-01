@@ -8,7 +8,7 @@ import sqlite3
 from . import analysis_requests, experiment_catalog
 from .context import ContextError, canonical_digest, to_dict
 from .memory import LabMemoryError, add_node, current_calibration, instrument_node, link
-from .store import NotFound, Store
+from .store import NotFound, Store, TransactionLost
 from .workorders import WorkOrder, WorkOrders
 
 
@@ -136,19 +136,21 @@ def _order_instruments(store: Store, order: WorkOrder) -> tuple[str, str, str | 
 
 
 def _record_basis(store: Store, node: str, lab_id: str, resource_id: str, submission: int | None,
-                  instruments) -> None:
+                  instruments, as_of: str | None = None) -> None:
+    """Record what a release relied on, as it was then: ``as_of`` is the release time when replaying history."""
     db = store.connection
     for instrument_id, data in instruments:
         link(db, node, instrument_node(db, lab_id, instrument_id), "uses_instrument")
         db.execute("INSERT INTO memory_release_basis (resource_id, submission, instrument_id, instrument_digest, "
-                   "calibration_node) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                   "calibration_node, recorded_at) VALUES (?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP)) "
+                   "ON CONFLICT DO NOTHING",
                    (resource_id, submission, instrument_id, canonical_digest(data),
-                    current_calibration(db, lab_id, instrument_id)))
+                    current_calibration(db, lab_id, instrument_id, as_of), as_of))
 
 
-def on_release(store: Store, order: WorkOrder, submission: int) -> None:
+def on_release(store: Store, order: WorkOrder, submission: int, as_of: str | None = None) -> None:
     node, lab_id, _, instruments = _order_instruments(store, order)
-    _record_basis(store, node, lab_id, order.id, submission, instruments)
+    _record_basis(store, node, lab_id, order.id, submission, instruments, as_of)
 
 
 def on_rejection(store: Store, order: WorkOrder, submission: int, person: str, reason: str) -> None:
@@ -167,7 +169,7 @@ def on_supersede(store: Store, previous_order: str | None, new_order: str) -> No
     link(store.connection, resource_node(store, new_order), resource_node(store, previous_order), "supersedes")
 
 
-def on_app_ready(store: Store, request_id: str) -> None:
+def on_app_ready(store: Store, request_id: str, as_of: str | None = None) -> None:
     node, lab_id, project, contexts = _drift_node(store, request_id)
     if node is None:
         return
@@ -184,7 +186,7 @@ def on_app_ready(store: Store, request_id: str) -> None:
             if instrument_id not in seen:
                 seen.add(instrument_id)
                 instruments.append((instrument_id, data))
-    _record_basis(store, node, lab_id, request_id, None, instruments)
+    _record_basis(store, node, lab_id, request_id, None, instruments, as_of)
 
 
 def _outcome(source_kind: str, receipt: dict) -> tuple[str, str, dict, str]:
@@ -203,7 +205,7 @@ def _b12_calibration(db: sqlite3.Connection, lab_id: str, project: str | None) -
                     actor="system", source_kind="builtin", source_ref=CALIBRATION["id"], project_id=project)
 
 
-def on_run(store: Store, source_kind: str, run_ref: str, receipt: dict) -> str:
+def on_run(store: Store, source_kind: str, run_ref: str, receipt: dict, as_of: str | None = None) -> str:
     if source_kind not in ("b12_result", "tabular_run", "honey_run"):
         raise ContextError(f"unknown run source {source_kind}")
     db = store.connection
@@ -220,7 +222,7 @@ def on_run(store: Store, source_kind: str, run_ref: str, receipt: dict) -> str:
                                           "ORDER BY instrument_id", (order_id,))]
     for instrument_id in basis or [key for key, _ in fallback]:
         link(db, run, instrument_node(db, lab_id, instrument_id), "uses_instrument")
-        if source_kind != "b12_result" and (calibration := current_calibration(db, lab_id, instrument_id)):
+        if source_kind != "b12_result" and (calibration := current_calibration(db, lab_id, instrument_id, as_of)):
             link(db, run, calibration, "calibrated_with")
     if source_kind == "b12_result":
         link(db, run, _b12_calibration(db, lab_id, project), "calibrated_with")
@@ -231,6 +233,8 @@ def _replay(store: Store, counts: dict, key: str, replay) -> None:
     try:
         with store.savepoint("backfill_row"):
             replay()
+    except TransactionLost:
+        raise  # Earlier rows are gone too; stop rather than report them as replayed.
     except Exception:
         # Any row that cannot be replayed is skipped, so an old database still opens.
         counts["skipped"] += 1
@@ -239,11 +243,15 @@ def _replay(store: Store, counts: dict, key: str, replay) -> None:
 
 
 def backfill(store: Store) -> dict:
+    """Replay history into memory. Each release and run is recorded as of when it happened, so calibrations
+    and maintenance entered before the backfill still count as changes since then."""
     db, orders = store.connection, WorkOrders(store)
     counts = dict.fromkeys(("releases", "rejections", "supersessions", "apps", "runs", "skipped"), 0)
-    for row in db.execute("SELECT id, released_submission FROM work_orders WHERE released_submission IS NOT NULL "
-                          "ORDER BY rowid").fetchall():
-        _replay(store, counts, "releases", lambda: on_release(store, orders.get(row["id"]), row["released_submission"]))
+    for row in db.execute("SELECT o.id, o.released_submission, (SELECT MAX(e.at) FROM events e WHERE "
+                          "e.work_order_id=o.id AND e.event='approved' AND e.submission=o.released_submission) AS at "
+                          "FROM work_orders o WHERE o.released_submission IS NOT NULL ORDER BY o.rowid").fetchall():
+        _replay(store, counts, "releases",
+                lambda: on_release(store, orders.get(row["id"]), row["released_submission"], row["at"]))
     for row in db.execute("SELECT work_order_id, submission, actor, note FROM events WHERE event='rejected' "
                           "AND submission IS NOT NULL ORDER BY rowid").fetchall():
         _replay(store, counts, "rejections", lambda: on_rejection(
@@ -251,10 +259,12 @@ def backfill(store: Store) -> dict:
     for row in db.execute("SELECT work_order_id, previous_order FROM procedure_drafts "
                           "WHERE previous_order IS NOT NULL").fetchall():
         _replay(store, counts, "supersessions", lambda: on_supersede(store, row["previous_order"], row["work_order_id"]))
-    for row in db.execute("SELECT id FROM drift_requests WHERE status='ready'").fetchall():
-        _replay(store, counts, "apps", lambda: on_app_ready(store, row["id"]))
+    for row in db.execute("SELECT r.id, (SELECT MAX(t.created_at) FROM drift_turns t WHERE t.request_id=r.id) AS at "
+                          "FROM drift_requests r WHERE r.status='ready'").fetchall():
+        _replay(store, counts, "apps", lambda: on_app_ready(store, row["id"], row["at"]))
     for kind, table, ref in (("b12_result", "b12_results", "reading_id"), ("tabular_run", "tabular_runs", "id"),
                              ("honey_run", "honey_runs", "id")):
-        for row in db.execute(f"SELECT {ref} AS ref, receipt FROM {table} ORDER BY {ref}").fetchall():
-            _replay(store, counts, "runs", lambda: on_run(store, kind, str(row["ref"]), json.loads(row["receipt"])))
+        for row in db.execute(f"SELECT {ref} AS ref, receipt, created_at FROM {table} ORDER BY {ref}").fetchall():
+            _replay(store, counts, "runs", lambda: on_run(
+                store, kind, str(row["ref"]), json.loads(row["receipt"]), row["created_at"]))
     return counts
