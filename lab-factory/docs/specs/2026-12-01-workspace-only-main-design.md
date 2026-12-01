@@ -8,7 +8,8 @@ Main holds one product, Lab Factory, and its deployment shows one frontend: the 
 
 - The repository's deployment serves the researcher workspace (`reference-ui/`, built into `lab-factory/public/research/`) at `/`. This is the deployment on Vercel with Root Directory `lab-factory`.
 - Inside the workspace, **Lab operations** shows only **Work orders** (with submission review) and **Reference library**.
-- Every other operator screen is unreachable from the frontend: no sidebar entry, no search-palette result, no tab in the embedded reviewer's tab bar, no in-page link, and a direct URL falls back to Work orders. Their code and API stay.
+- Two operator screens, Tabular analysis and Lab context, leave the navigation (sidebar, search palette, embedded tab bar) but stay reachable through the workspace's own buttons, because they hold researcher features: sending a CSV for analysis, and registering instruments and lab documents.
+- Every other operator screen (Agent access, Lab memory, B12 analysis, Honey moisture, the standalone reviewer page) is unreachable from the frontend: no sidebar entry, no search-palette result, no tab, no in-page link, and a direct URL falls back to Work orders. Their code and API stay.
 - No EVOLVE code, data, recorded runs, docs, build steps, CI jobs or links remain on main. Everything removed is preserved on `archive/evolve`.
 - The standalone Lab Factory web app (`lab-factory/web/`), which runs only on sample data and is not connected to the backend, is archived the same way and removed from main.
 - `npm ci && npm start` at the repository root still runs the workspace locally, and every remaining CI job passes.
@@ -52,12 +53,14 @@ Main holds one product, Lab Factory, and its deployment shows one frontend: the 
 ### 1. What the workspace shows
 
 - `labViews` (shown in sidebar, headers and search) becomes `orders`, `order` and `references`. The **Lab operations** sidebar entry stays and opens Work orders.
-- Hidden routes (`analysis`, `context`, `agents`, `b12`, `honey`, `memory`, and any other reviewer tab) are not offered anywhere. A direct `#analysis`, `#context`, etc. lands on Work orders.
-- The embedded reviewer's tab bar shows only Work orders and References. Removing the other `<a>` entries from `index.html`'s nav is the simplest way, since the workspace imports that markup; `app.js`'s own routing for hidden tabs then falls back to orders when used in the workspace.
-- Removed links on visible pages: **New analysis** on the Work orders page (it opens the hidden Analysis screen) and the EVOLVE link on the B12 order view. **Procedure drafts** stays (it belongs to work orders).
+- The embedded reviewer's tab bar shows only Work orders and References. Removing the other `<a>` entries from `index.html`'s nav does this, since the workspace imports that markup. Note that `app.js` chooses the screen from the URL, not from the nav, so route fallback needs its own change.
+- **Reachable through buttons only** (no tab, sidebar entry or palette result): Tabular analysis, reached by **Upload readings**, **Upload project readings** and **Use this procedure for a tabular analysis** on project pages (`#analysis/new` and the tabular order views it leads to), and Lab context, reached by **Add instrument** (Instruments), **Add knowledge** (Lab knowledge) and **Edit lab context** (project page). These buttons keep working as today, and the screens' own back links stay.
+- **Fully hidden**: `agents`, `memory`, `b12`, `honey`. A direct URL to any of them lands on Work orders. Links into them are removed from visible pages, including the **Connect a coding agent** link on order views, **Open honey moisture analysis** in the Reference library, and the EVOLVE link on the B12 order view.
+- **New analysis** on the Work orders page stays: it opens the same tabular intake the project buttons use. **Procedure drafts** stays.
 - Opening any work order from the list still shows its full detail, including tabular, B12 and honey orders, even though their standalone tabs are hidden.
 - The standalone reviewer page is no longer offered: on Vercel, `/index.html` redirects to `/`; the local server does the same. `style.css`, `app.js` and the other assets the workspace loads stay served.
 - Consequence to note in the docs: with Lab memory and Agent access hidden, lab memory stewardship and agent setup are done through the CLI and API (`labfactory memory …`, `/api/memory/…`, the MCP connection notes in `lab-factory/README.md`).
+- Browser tests that open fully hidden screens (the two Lab memory panel tests in `tests/integrated/memory.spec.mjs`) are removed; the memory API tests cover the same behaviour. Tests that use the tabular intake or Lab context through the workspace buttons stay. *(Builder's call, recorded here.)*
 
 ### 2. Deployment
 
@@ -67,12 +70,14 @@ Main holds one product, Lab Factory, and its deployment shows one frontend: the 
 - Vercel (done by the owner in the dashboard; listed in the docs and the PR):
   - On the project that serves `neal-lab-factory.vercel.app`: connect this repository, Root Directory `lab-factory`, include files outside the Root Directory (the build reads `reference-ui/`), don't skip builds when only files outside the root change, no command overrides.
   - Disconnect or delete the `scientific-software-factory` and `lab-factory` projects, whose sources leave main and whose builds would fail.
+  - Order: connect Git after this work merges, so the first build from Git is main. Turn off preview deployments on that project (or give its Preview environment its own empty Blob store): a preview with production's storage variables would read and write the live database, and one without them cannot start. *(Builder's call, recorded here.)*
+- Before merge, the deployment build is proven locally: `node lab-factory/scripts/build_portal.mjs` from a clean checkout, then the hosted app served with `LABFACTORY_LOCAL_DB` and checked in a browser. The first Vercel build from Git is the production deploy after merge; if it fails, the previous deployment can be promoted back in the dashboard.
 
 ### 3. EVOLVE to storage
 
 - Before any removal, push branch `archive/evolve` at main's current head (`5f63b41`), which holds EVOLVE and `lab-factory/web` intact.
 - Remove the EVOLVE paths listed under Current state. `tests/integrated/` and `playwright.integrated.config.mjs` stay (they test Lab Factory). `.agents/` and `skills-lock.json` stay: they configure the Software Factory tooling, not the demo.
-- Remove EVOLVE mentions from Lab Factory code, tests and docs (the files listed under Current state, plus the README files and `lab-factory/docs/hosted.md`). Historical specs and plans under `lab-factory/docs/` are records and stay as written.
+- Remove EVOLVE mentions from Lab Factory code, tests and docs (the files listed under Current state, plus the README files, `lab-factory/docs/hosted.md`, `lab-factory/docs/analysis-api.md` and any in `.agents/`). Historical specs and plans under `lab-factory/docs/` are records and stay as written.
 - `lab-factory/src/lab_codex_worker` stays (Lab Factory uses it); its docstring stops mentioning EVOLVE.
 
 ### 4. Lab Factory web to storage
@@ -99,7 +104,7 @@ Main holds one product, Lab Factory, and its deployment shows one frontend: the 
 ## Verification
 
 - Python backend suite, `reference-ui` typecheck and node tests, integrated browser tests, and `npm run build:lab` all pass.
-- A browser check of the built site: `/` shows the workspace; Lab operations shows only Work orders and Reference library in the sidebar, palette and embedded tab bar; `#analysis`, `#context`, `#agents`, `#b12`, `#honey`, `#memory` land on Work orders; `/index.html` and `/evolve/` don't show the reviewer page or EVOLVE; a B12 and a tabular work order still open from the list; `/api/session` and `/mcp` respond.
+- A browser check of the built site: `/` shows the workspace; Lab operations shows only Work orders and Reference library in the sidebar, palette and embedded tab bar; **Upload readings** and **Add instrument** still open their screens; `#agents`, `#b12`, `#honey`, `#memory` land on Work orders; `/index.html` and `/evolve/` don't show the reviewer page or EVOLVE; a B12 and a tabular work order still open from the list; `/api/session` and `/mcp` respond.
 - `git grep -i evolve` on main finds only historical specs and plans and the archive pointer in the README.
 
 ## Left to the builder
