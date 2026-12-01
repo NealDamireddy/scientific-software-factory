@@ -326,6 +326,10 @@ export function ProjectInvestigations({ projectId, projectTitle, active, open, c
   }
   const experiment = data?.experiments.find(e => e.id === active);
   return <section className="research-workflows project-investigations">
+    {active && !experiment && <PageHeader
+      crumbs={[{label: projectTitle, onClick: () => open("")}]}
+      title={data || error ? "Experiment unavailable" : "Loading experiment…"}
+    />}
     <Notice error={error}/>
     {!data && !error && <p role="status">Loading project records…</p>}
     {data && (active ? (experiment ?

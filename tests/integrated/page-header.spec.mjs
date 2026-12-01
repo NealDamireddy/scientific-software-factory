@@ -104,6 +104,25 @@ test("scoped composer keeps its project crumb before the prompt", async ({page, 
   expect(crumbFirst).toBe(true);
 });
 
+test("an unavailable project experiment still crumbs back to its project", async ({page, baseURL}) => {
+  const title = "Stale crumb " + Date.now();
+  const id = await createProject(page, baseURL, title);
+  await page.goto("/#project/" + encodeURIComponent("lab:" + id) + "/STALE-1");
+  await expect(page.getByText("That experiment is unavailable in this project.")).toBeVisible();
+  await expect(page.getByRole("heading", {level: 1, name: "Experiment unavailable"})).toBeVisible();
+  await expect(breadcrumb(page).getByRole("button")).toHaveText([title]);
+  await breadcrumb(page).getByRole("button", {name: title}).click();
+  await expect(page.getByRole("heading", {level: 1, name: title, exact: true})).toBeVisible();
+});
+
+test("article descriptions use the shared header style", async ({page}) => {
+  await page.goto("/#knowledge");
+  await page.getByRole("button", {name: /Reading an absorbance time course/}).click();
+  const description = page.locator(".ws-pageheader-description");
+  await expect(description).toBeVisible();
+  expect(await description.evaluate(el => getComputedStyle(el).fontSize)).toBe("14px");
+});
+
 test("long project names do not widen the page", async ({page, baseURL}) => {
   await page.setViewportSize({width: 390, height: 844});
   const title = "Spectroscopic characterisation of cobalamin degradation ".repeat(2).trim() + " " + Date.now();

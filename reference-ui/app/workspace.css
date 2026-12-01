@@ -674,7 +674,7 @@ button {
   width: 6px;
   height: 6px;
 }
-.ws-article p:not(.ws-lede) {
+.ws-article p:not(.ws-lede):not(.ws-pageheader-description) {
   font-size: 13px;
   line-height: 1.7;
   color: var(--muted);
