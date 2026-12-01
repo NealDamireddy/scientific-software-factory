@@ -97,12 +97,24 @@ def test_protocolsio_fetch_numbers_steps(monkeypatch):
 
 
 @pytest.mark.parametrize("module", [europepmc, protocolsio])
-def test_connector_http_error_returns_no_candidates(module):
-    assert module.search(client(lambda r: httpx.Response(500)), "x") == []
-    assert module.search(client(lambda r: httpx.Response(200, content=b"not json")), "x") == []
+def test_connector_search_raises_on_http_error(module):
+    with pytest.raises(httpx.HTTPStatusError):
+        module.search(client(lambda r: httpx.Response(500)), "x")
+    with pytest.raises(ValueError):
+        module.search(client(lambda r: httpx.Response(200, content=b"not json")), "x")
+    with pytest.raises(KeyError):
+        module.search(client(lambda r: httpx.Response(200, json={"unexpected": []})), "x")
+
     def boom(request):
         raise httpx.ConnectTimeout("slow")
-    assert module.search(client(boom), "x") == []
+    with pytest.raises(httpx.ConnectTimeout):
+        module.search(client(boom), "x")
+
+
+def test_connector_search_returns_empty_for_no_hits():
+    empty = {"resultList": {"result": []}, "items": []}
+    for module in (europepmc, protocolsio):
+        assert module.search(client(lambda r: httpx.Response(200, json=empty)), "x") == []
 
 
 def test_connector_requests_use_connector_timeout():
@@ -110,6 +122,8 @@ def test_connector_requests_use_connector_timeout():
 
     def handler(request):
         seen.append(request.extensions["timeout"])
+        if request.url.path.endswith("/search"):
+            return httpx.Response(200, json={"resultList": {"result": []}})
         return httpx.Response(200, content=fixture("europepmc_fulltext.xml"))
 
     europepmc.fetch(client(handler), "PMC13661006")

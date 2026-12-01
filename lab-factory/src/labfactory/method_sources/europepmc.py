@@ -29,19 +29,17 @@ def _squash(text: str) -> str:
 
 
 def search(client: httpx.Client, query: str, limit: int = 8) -> list[Candidate]:
+    """Open-access full-text hits; raises on transport, HTTP or response-shape errors, so [] means none found."""
     params = {
         "query": f"({query}) AND OPEN_ACCESS:y AND HAS_FT:y",
         "resultType": "core",
         "format": "json",
         "pageSize": limit,
     }
-    try:
-        response = client.get(f"{BASE}/search", params=params, timeout=CONNECTOR_TIMEOUT)
-        response.raise_for_status()
-        results = response.json()["resultList"]["result"]
-        return [c for c in (_candidate(r) for r in results) if c is not None][:limit]
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
-        return []
+    response = client.get(f"{BASE}/search", params=params, timeout=CONNECTOR_TIMEOUT)
+    response.raise_for_status()
+    results = response.json()["resultList"]["result"]
+    return [c for c in (_candidate(r) for r in results) if c is not None][:limit]
 
 
 def _candidate(result: dict) -> Candidate | None:

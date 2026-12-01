@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import socket
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -27,6 +28,15 @@ MAX_PICKS = 3
 WEB = "web"
 UNKNOWN_PICK = "Pick only candidates returned by search_method_sources."
 NOT_HELD = "This draft is no longer held by this worker."
+UNREACHABLE = "No source database could be reached."
+
+
+def _log(message: str) -> None:
+    print(f"Source finding: {message}", file=sys.stderr, flush=True)
+
+
+def _failure(exc: Exception) -> str:
+    return " ".join(f"{type(exc).__name__}: {exc}".split())
 
 
 def enabled() -> bool:
@@ -96,17 +106,25 @@ def _web_candidate(url: str) -> Candidate:
                      url=url, snippet="", licence=None, venue=urlsplit(url).hostname, year=None, full_text=True)
 
 
-def _find(tier, queries, urls, client_factory, resolve) -> list[Candidate]:
+def _find(tier, queries, urls, client_factory, resolve) -> list[Candidate] | None:
+    """The de-duplicated candidates, or None when no connector answered any tier 2 query."""
     found = []
     if tier == 2:
+        answered = 0
         connectors = method_sources.enabled()
         with client_factory() as client:
             for query in queries:
                 for connector in connectors:
                     try:
-                        found.extend(connector.search(client, query))
-                    except Exception:
-                        continue  # one connector failing leaves the others' results
+                        hits = connector.search(client, query)
+                    except Exception as exc:
+                        # One connector failing leaves the others' results. The query is not logged.
+                        _log(f"{connector.NAME} search failed: {_failure(exc)}")
+                        continue
+                    answered += 1
+                    found.extend(hits)
+        if not answered:
+            return None
     else:
         for url in urls:
             try:
@@ -132,6 +150,9 @@ def search(run_store, worker: str, order_id: str, token: str, tier: int, *, quer
         return {"error": problem}
 
     candidates = _find(tier, queries, urls, client_factory, resolve)
+    if candidates is None:
+        # A search that reached no database is not a tier 2 attempt, so it can never lead to tier 4.
+        return {"error": UNREACHABLE}
 
     def record(store):
         if problem := _lease_error(store, order_id, token, worker):
@@ -197,8 +218,10 @@ def _download_all(picks, client_factory, resolve) -> list[SourceText]:
     def attempt(pick):
         try:
             return _download(pick, connectors, client_factory, resolve)
-        except Exception:
-            return None  # a failed download attaches fewer sources; it is not an error
+        except Exception as exc:
+            # A failed download attaches fewer sources; it is not an error.
+            _log(f"skipped {pick['connector']} candidate {pick['candidate_id']}: {type(exc).__name__}")
+            return None
     with ThreadPoolExecutor(max_workers=MAX_PICKS) as pool:
         sources = [s for s in pool.map(attempt, picks) if s is not None]
     return _first(sources, lambda s: s.url)

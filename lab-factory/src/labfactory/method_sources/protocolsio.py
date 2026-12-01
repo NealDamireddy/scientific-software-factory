@@ -51,14 +51,12 @@ def _licence(obj: dict) -> str | None:
 
 
 def search(client: httpx.Client, query: str, limit: int = 8) -> list[Candidate]:
+    """Public protocol hits; raises on transport, HTTP or response-shape errors, so [] means none found."""
     params = {"filter": "public", "key": query, "page_size": limit}
-    try:
-        response = client.get(f"{BASE}/v3/protocols", params=params, headers=_headers(), timeout=CONNECTOR_TIMEOUT)
-        response.raise_for_status()
-        items = response.json()["items"]
-        return [_candidate(item) for item in items if item.get("id") is not None][:limit]
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
-        return []
+    response = client.get(f"{BASE}/v3/protocols", params=params, headers=_headers(), timeout=CONNECTOR_TIMEOUT)
+    response.raise_for_status()
+    items = response.json()["items"]
+    return [_candidate(item) for item in items if item.get("id") is not None][:limit]
 
 
 def _candidate(item: dict) -> Candidate:

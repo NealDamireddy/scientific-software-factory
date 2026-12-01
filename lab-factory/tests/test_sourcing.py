@@ -219,6 +219,45 @@ def test_tier4_after_tier2_when_web_disabled(job, monkeypatch):
     assert _input_kind(job["work_order_id"]) == "unsourced"
 
 
+class DownDB(FakeDB):
+    NAME = "downdb"
+
+    def search(self, client, query, limit=8):
+        raise httpx.ConnectTimeout("down")
+
+
+def _attempts():
+    return run_store(lambda s: s.connection.execute("SELECT COUNT(*) FROM procedure_source_attempts").fetchone()[0])
+
+
+def test_outage_does_not_record_tier2_attempt(job, monkeypatch, capsys):
+    monkeypatch.setattr(method_sources, "enabled", lambda: [DownDB(), DownDB()])
+    monkeypatch.setenv("LABFACTORY_WEB_SOURCES", "0")
+    assert _search(job, queries=["filter transmittance"]) == {"error": "No source database could be reached."}
+    assert _attempts() == 0
+    assert run_store(lambda s: s.connection.execute(
+        "SELECT COUNT(*) FROM procedure_source_candidates").fetchone()[0]) == 0
+    assert _submit(job, 2, []) == {"error": "Search this tier with search_method_sources first."}
+    row = _job_row(job["work_order_id"])
+    assert row["source_tier"] is None and row["stage"] == "sourcing"
+    logged = capsys.readouterr().err
+    assert "downdb search failed: ConnectTimeout: down" in logged and "filter transmittance" not in logged
+
+
+def test_partial_outage_still_searches(job, db, monkeypatch):
+    monkeypatch.setattr(method_sources, "enabled", lambda: [DownDB(), db])
+    found = _search(job, queries=["filter transmittance"])
+    assert [c["candidate_id"] for c in found["candidates"]] == ["A1", "A2"]
+    assert _attempts() == 1
+
+
+def test_skipped_download_is_logged(job, db, capsys):
+    _search(job, queries=["filter transmittance"])
+    db.broken = {"A1"}
+    assert _submit(job, 2, ["A1", "A2"])["attached"] == 1
+    assert "skipped fakedb candidate A1: ConnectError" in capsys.readouterr().err
+
+
 def test_submit_requires_a_search_at_that_tier(job):
     assert "error" in _submit(job, 2, [])
     _search(job, queries=["nothing here"])
