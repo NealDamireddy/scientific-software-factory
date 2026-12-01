@@ -298,7 +298,7 @@ def promote(store: Store, node: str, actor: str, note: str = "") -> dict:
             document = Document(id=f"memory:{node}", kind="note", title=title,
                                 source=f"Lab memory · verified by {actor}", text=text)
             kept = tuple(d for d in lab.documents if d.id != document.id)
-            revision = store.put_lab(replace(lab, documents=(*kept, document))).number
+            revision = store.put_lab(replace(lab, documents=(*kept, document)), memory_documents=True).number
         _record(db, node, "verified", actor, note, revision)
         return get_node(db, node)
 
@@ -317,7 +317,7 @@ def retire(store: Store, node: str, actor: str, reason: str) -> dict:
         if current["kind"] in ("note", "convention"):
             lab, _ = store.get_lab(current["lab_id"])
             kept = tuple(d for d in lab.documents if d.id != f"memory:{node}")
-            revision = store.put_lab(replace(lab, documents=kept), preserve_memory=False).number
+            revision = store.put_lab(replace(lab, documents=kept), memory_documents=True).number
         _record(db, node, "retired", actor, reason, revision)
         return get_node(db, node)
 

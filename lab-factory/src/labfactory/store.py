@@ -489,18 +489,25 @@ class Store:
             raise NotFound(f"unknown {kind} {record_id}{revision}")
         return json.loads(result["body"]), Revision(result["number"], result["digest"])
 
-    def put_lab(self, lab: Lab, *, preserve_memory: bool = True) -> Revision:
+    def put_lab(self, lab: Lab, *, memory_documents: bool = False) -> Revision:
+        """Save a lab revision.
+
+        Documents whose id starts with ``memory:`` are verified lab memory. Only
+        memory.promote and memory.retire change them (``memory_documents=True``).
+        Every other write ignores the ones it is given and keeps the current
+        set, so a stale or edited lab file can neither forge one nor bring back
+        a retired one.
+        """
         data = _record_data(lab)
         with self.transaction():
-            if preserve_memory:
+            if not memory_documents:
                 latest = self.connection.execute(
                     "SELECT body FROM records WHERE kind = 'lab' AND id = ? ORDER BY number DESC LIMIT 1",
                     (data["id"],)).fetchone()
-                if latest is not None:
-                    have = {d["id"] for d in data["documents"]}
-                    data = {**data, "documents": [*data["documents"], *(
-                        d for d in json.loads(latest["body"])["documents"]
-                        if d["id"].startswith("memory:") and d["id"] not in have)]}
+                current = [d for d in json.loads(latest["body"])["documents"] if d["id"].startswith("memory:")
+                           ] if latest is not None else []
+                data = {**data, "documents": [
+                    *(d for d in data["documents"] if not d["id"].startswith("memory:")), *current]}
             validated = lab_from_dict(data)
             return self._append_revision("lab", validated.id, to_dict(validated))
 
