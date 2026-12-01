@@ -1,10 +1,26 @@
 # Operating a shared Lab Factory
 
-One Lab Factory Vercel deployment serves the reviewer at `/`, the EVOLVE workbench at `/evolve/`, and the reviewer API and Streamable HTTP MCP at their existing paths. The Python function uses `lab-factory/uv.lock`.
+One Lab Factory Vercel deployment serves the researcher workspace at `/`, plus the API and Streamable HTTP MCP at their existing paths. The Python function uses `lab-factory/uv.lock`.
 
-For a Git deployment from this monorepo, set the Vercel project’s **Root Directory** to `lab-factory` and enable **Include source files outside of the Root Directory in the Build Step** so the build can read the EVOLVE sources and npm lockfile from the repository root. Configure the project to build on changes to those files as well as changes under `lab-factory/`. The build command in `vercel.json` stages EVOLVE alongside the reviewer in `public/`.
+## Git deployment
 
-For a CLI upload of the Lab Factory directory alone, first run `npm ci` and `npm run build:lab` at the repository root. The existing production release used this CLI workflow with the uploaded directory as its Vercel project root (`.`). The subtree build verifies the prebuilt pages, replay runtime and evidence files. To verify the staged files locally, run `node lab-factory/scripts/build_portal.mjs --check` from the root. [Local portal and demo launcher](../../README.md#run-the-app)
+For a Git deployment from this monorepo, set the Vercel project’s settings as follows.
+
+- Set **Root Directory** to `lab-factory`.
+- Enable **Include source files outside of the Root Directory in the Build Step**. The build reads `reference-ui/` and the npm lockfile from the repository root.
+- Do not skip builds when only files outside the Root Directory change.
+- Leave the build, install and output commands unset. `vercel.json` supplies them.
+- Turn off preview deployments, or give Preview its own empty Blob store. A preview that has the production storage variables writes to the live database.
+
+Before merging, the owner also updates the repository’s main ruleset on GitHub. Require the checks `Workspace typecheck and unit tests`, `Workspace build and browser tests` and `backend` in place of the old checks, which no longer exist.
+
+## CLI upload
+
+For a CLI upload of the Lab Factory directory alone, first run `npm ci` and `npm run build:lab` at the repository root. Both build only the workspace. The existing production release used this CLI workflow with the uploaded directory as its Vercel project root (`.`). To verify the built files locally, run `node lab-factory/scripts/build_portal.mjs --check` from the root. [Local app launcher](../../README.md#run-the-app)
+
+## Memory stewardship and agent setup
+
+The workspace has no screens for Lab memory or agent access. Steward lab memory with `labfactory memory …` (see [Lab memory](../README.md#lab-memory)) and the `/api/memory/…` routes. Set up agents with the MCP notes in [Connect a coding agent](../README.md#connect-a-coding-agent) and the `LABFACTORY_AGENTS` variable below.
 
 ## Who can review
 
@@ -14,7 +30,7 @@ Other deployments use named reviewer sign-in by default. Set `LABFACTORY_PUBLIC_
 
 ## Shared reference collection
 
-The application bundles source metadata, publisher links, evidence locations, original summaries and scope notes. A read-only SQLite index serves the same collection to the reviewer portal and to agents. Search matches indexed terms, handles configured synonyms and ranks findings within the chosen instrument or technique. The evidence brief quotes the collection's summaries and links back to the records. Searches work offline after installation. Opening a publisher's document requires access to that site.
+The application bundles source metadata, publisher links, evidence locations, original summaries and scope notes. A read-only SQLite index serves the same collection to the workspace and to agents. Search matches indexed terms, handles configured synonyms and ranks findings within the chosen instrument or technique. The evidence brief quotes the collection's summaries and links back to the records. Searches work offline after installation. Opening a publisher's document requires access to that site.
 
 Agents can discover the following JSON resources with MCP resources/list and resources/templates/list over HTTP or stdio.
 
@@ -34,7 +50,7 @@ The `experiments` entries in `search.json` pair an objective with published proc
 
 ## Honey analysis submissions
 
-A reviewer creates a honey order from the shared portal. The order pins the HI96800 manual, Hanna’s honey application guide, the IHC method and Barbour et al.’s study. A connected worker gets the references, original publisher links, instrument, objective and submission format from `get_work_order_context`. Creating an order leaves it open for the worker. To replay the previously authored example, use the client command in the README.
+A reviewer creates a honey order with `POST /api/honey/orders`. The order pins the HI96800 manual, Hanna’s honey application guide, the IHC method and Barbour et al.’s study. A connected worker gets the references, original publisher links, instrument, objective and submission format from `get_work_order_context`. Creating an order leaves it open for the worker. To replay the previously authored example, use the client command in the README.
 
 The submitted program chooses operations and supplies a conversion table, source roles and numerical tests. The host interprets the submitted operations on decimal numbers. For this example the agent chose to average the duplicate indices, linearly interpolate between tabulated values and round half up to one decimal place. Hanna and IHC publish the table. Interpolation and the reporting rule are choices in this simulation. The paper provides evidence of use on the same instrument. [Hanna application, p. 3](https://hannainst.de/media/8c/17/87/1675090525/Honiganalyse2023.pdf) · [IHC method 1, pp. 10–14](https://www.ihc-platform.net/wp-content/uploads/2024/08/ihcmethods2009.pdf) · [Barbour et al., physicochemical analysis](https://link.springer.com/article/10.1007/s44473-026-00307-1)
 
@@ -42,7 +58,7 @@ The verifier compares the submitted table with a digest calculated independently
 
 ## B12 source and result records
 
-**Start B12 example** submits the checked-in `src/labfactory/b12_example.py` as a bundled example and runs the verifier for this work order. It reuses source written for this simulation. For a new agent-authored implementation, a reviewer can send `POST /api/b12/orders` with `{"mode":"agent"}` using a same-origin JSON request. This opens an ordinary MCP work order. The agent receives the pinned protocol and a function signature, writes its implementation, and submits `{"source":"..."}` through the existing tools. The command below submits a source file in the environment of its issued worker.
+`POST /api/b12/orders` submits the checked-in `src/labfactory/b12_example.py` as a bundled example and runs the verifier for this work order. It reuses source written for this simulation. For a new agent-authored implementation, a reviewer can send `POST /api/b12/orders` with `{"mode":"agent"}` using a same-origin JSON request. This opens an ordinary MCP work order. The agent receives the pinned protocol and a function signature, writes its implementation, and submits `{"source":"..."}` through the existing tools. The command below submits a source file in the environment of its issued worker.
 
 ```sh
 uv run --locked python examples/submit_remote_example.py "$order" \
@@ -87,7 +103,7 @@ uv run --locked python -c 'from getpass import getpass; from labfactory.hosted_a
 
 Preserve the map entries for identities that continue to need access. After changing the production environment, deploy the project again. Restrict or retire previous deployment URLs that still use the old environment. Named reviewer sessions expire after eight hours. Changing a reviewer’s verifier or the session signing key invalidates affected sessions on the new deployment.
 
-Give each agent only its own bearer token and worker name. The four work-order MCP tools list work, retrieve pinned context, claim and submit for analysis and procedure orders, and the read-only `get_lab_memory` reads what the lab has learned. Procedure drafts use four more: `claim_procedure_draft` leases the next queued draft, `submit_procedure_draft` records an authored draft after the server verifies it, `fail_procedure_draft` reports a failed attempt, and `worker_check_in` tells the site the worker is connected. A reviewer can approve or reject using the portal or the reviewer API. The release event records the reviewer identity, submission number and reviewed artifact digest. The Vercel project and storage administrators are trusted to manage credentials and stored data.
+Give each agent only its own bearer token and worker name. The four work-order MCP tools list work, retrieve pinned context, claim and submit for analysis and procedure orders, and the read-only `get_lab_memory` reads what the lab has learned. Procedure drafts use four more: `claim_procedure_draft` leases the next queued draft, `submit_procedure_draft` records an authored draft after the server verifies it, `fail_procedure_draft` reports a failed attempt, and `worker_check_in` tells the site the worker is connected. A reviewer can approve or reject using **Work orders** or the reviewer API. The release event records the reviewer identity, submission number and reviewed artifact digest. The Vercel project and storage administrators are trusted to manage credentials and stored data.
 
 ## Background worker
 

@@ -17,7 +17,7 @@ Tabular intake can use a saved experiment and selected lab or project documents.
 
 A request in an experiment (a new experiment or **Add work**) sends the skills enabled in **Skills** to the worker that authors new work: `start` skills go to procedure drafts, `result` and `repeat` skills go to analysis apps, and skills without a stage go to both. Lab Factory also matches the objective and the project's instruments against the reference library, and the experiment's attached work shows both under **Agent briefing**. Text added to the reference library is pinned to new procedure work and can be cited. Text you supply in answer to a worker's source question is kept for your lab and reused on later work. **Lab library** in a project's registered lab context lists it and lets you share an entry with all labs; sharing cannot be undone.
 
-Use the sidebar for work orders, analysis runs, references, lab context and agent access. Older simulated experiments remain available in **All experiments**. Skills and record review can also run against local example data.
+Use the sidebar for **Lab operations**, which opens **Work orders**, and for the **Reference library**. Tabular analysis opens from **Upload readings** on a project or **New analysis** on **Work orders**. Lab context opens from **Add instrument**, **Add knowledge** or **Edit lab context**. Older simulated experiments remain available in **All experiments**. Skills and record review can also run against local example data.
 
 ## Frontend development
 
@@ -43,7 +43,7 @@ The **Connectors** page is a list saved in this browser. It has two built-in ent
 
 The same holds for the coding harness setting on that page.
 
-Outside material reaches the backend in three other ways. Source text pasted into the reference library, or into a worker's source question, is stored once in the shared library and pinned to work orders. Readings are uploaded as CSV for a tabular analysis. Agents connect to the lab through the MCP endpoint listed under **Agent access**.
+Outside material reaches the backend in three other ways. Source text pasted into the reference library, or into a worker's source question, is stored once in the shared library and pinned to work orders. Readings are uploaded as CSV for a tabular analysis. Agents connect to the lab through the MCP endpoint at `/mcp`; the connection notes are in [lab-factory/README.md](../lab-factory/README.md#connect-a-coding-agent).
 
 ## Review supplied measurements
 

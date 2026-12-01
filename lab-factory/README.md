@@ -1,12 +1,12 @@
 # Lab Factory
 
-Lab Factory stores immutable revisions of lab and experiment records and pins both when you create a work order. An agent claims the order over MCP and submits a procedure, run plan or analysis for checks against that context. A reviewer can inspect each submission, reject it with a reason, or release a passing submission by number. [Open the reviewer portal](https://neal-lab-factory.vercel.app/)
+Lab Factory stores immutable revisions of lab and experiment records and pins both when you create a work order. An agent claims the order over MCP and submits a procedure, run plan or analysis for checks against that context. A reviewer can inspect each submission, reject it with a reason, or release a passing submission by number. [Open the workspace](https://neal-lab-factory.vercel.app/)
 
 ## Shared lab on Vercel
 
 The shared demo opens with public reviewer access. Anyone with the URL can download existing and new uploads, inspect control reports, replace a used control when the workflow allows it, approve or reject submissions, and run released analyses. Public decisions use one shared reviewer identity. Use data you can share publicly.
 
-Choose **EVOLVE demos** for the EPR workbench, recorded B12 experiment and simulated UV–Vis workspace. These pages use the same site as the reviewer. Choose **B12 analysis** in the reviewer to start a new analysis order, or open the recorded dilution experiment from that page. [Start the combined app locally](../README.md#run-the-app)
+The site opens on the researcher workspace. Under **Lab operations**, open **Work orders** to review submissions and **Reference library** to find sources. [Start the app locally](../README.md#run-the-app)
 
 ### Upload a protocol and readings
 
@@ -14,7 +14,7 @@ Use the [general analysis API and reviewer quickstart](docs/analysis-api.md) to 
 
 ### Find evidence for an experiment
 
-Open the [reference library](https://neal-lab-factory.vercel.app/#references). Leave **All instruments** selected if you do not know the model, choose a technique, or filter by a model number. Enter an objective or choose an example such as **Caffeine in coffee** or **Identify a polymer**. Each finding links to its source and identifies the relevant pages, edition, model relationship and limits.
+Open the [reference library](https://neal-lab-factory.vercel.app/#references) under **Lab operations**. Leave **All instruments** selected if you do not know the model, choose a technique, or filter by a model number. Enter an objective or choose an example such as **Caffeine in coffee** or **Identify a polymer**. Each finding links to its source and identifies the relevant pages, edition, model relationship and limits.
 
 After choosing a model, use **Browse experiments** to see objectives with a manual, a published method and primary research. For instance, the Hanna HI96800 offers honey moisture and juice soluble solids. The Olympus CX23 offers honey pollen identification and leaf stomatal density. The Agilent 7890B offers beverage ethanol, vegetable-oil fatty acids and olive-oil aroma. Each guide lists the additional equipment or sample conditions that matter. The selection is saved with the exact references you pin.
 
@@ -30,33 +30,26 @@ uv run --locked python examples/find_references.py --instrument agilent-1260-inf
 uv run --locked python examples/find_references.py --instrument hanna-hi96800 "Measure honey moisture"
 ```
 
-### Review and run the honey moisture analysis
+### Honey moisture and B12 analyses
 
-1. Open [Honey moisture](https://neal-lab-factory.vercel.app/#honey) and select an order marked **In review**. The submission shows how the agent uses each of four publications, its calculation, its conversion table, and its numerical tests.
-2. Inspect the numbered submission. The independent checks compare all 61 table entries with the International Honey Commission table and all 601 possible mean readings with the expected one-decimal results. Choose **Approve submission** and then **Approve and release** when you are satisfied.
-3. Enter `1.4914` and `1.4916` as two simulated measurements of the same sample on the Hanna HI96800 nD20 scale at 20 °C. Choose **Calculate honey moisture**. The result is **18.0 g water per 100 g honey**. Reopen the order to see the inputs, result, reviewer and approved artifact digest.
+The honey moisture and simulated B12 analyses are available through the API, CLI and MCP tools. The workspace has no screen for them.
 
-**Create honey analysis order** opens a fresh order for a connected coding agent. It pins the instrument, objective and four source records. The agent reads the linked publications, writes a calculation and numerical tests, and submits them over MCP. The example submitted for this demonstration is in `examples/honey-analysis.json`. To replay it on a new open order, run the following from `lab-factory/` with your issued agent token in `LAB_FACTORY_AGENT_TOKEN`. Replace `WO-N` with the new order ID and use the worker name assigned to your token.
+For honey moisture, `POST /api/honey/orders` opens an order for a connected coding agent. It pins the instrument, objective and four source records. The agent reads the linked publications, writes a calculation and numerical tests, and submits them over MCP. The example submitted for this demonstration is in `examples/honey-analysis.json`. To replay it on a new open order, run the following from `lab-factory/` with your issued agent token in `LAB_FACTORY_AGENT_TOKEN`. Replace `WO-N` with the new order ID and use the worker name assigned to your token.
 
 ```sh
 uv sync --locked
 uv run --locked python examples/submit_honey_analysis.py WO-N --worker lab-agent --url https://neal-lab-factory.vercel.app/mcp
 ```
 
-### Try the simulated B12 analysis
+Review the submission in **Work orders**. The independent checks compare all 61 table entries with the International Honey Commission table and all 601 possible mean readings with the expected one-decimal results. Approve the numbered submission, then run it with `POST /api/honey/orders/{id}/run`. For example, readings of `1.4914` and `1.4916` on the Hanna HI96800 nD20 scale at 20 °C give **18.0 g water per 100 g honey**. The order keeps the inputs, result, reviewer and approved artifact digest.
 
-Use this example to review a calculation and run it on supplied absorbance readings. To see a simulated instrument acquire readings and a coding worker build a second app after dilution approval, open the [EVOLVE demo guide](../EVOLVE.md#run-the-demo).
+For B12, `POST /api/b12/orders` opens a review of the bundled Python and runs the factory’s independent reference tests. Save absorbance readings with `POST /api/b12/orders/{id}/readings`, approve the numbered submission in **Work orders**, then run a saved reading set at `POST /api/b12/orders/{id}/readings/{reading_id}/run`. The readings `0.1020`, `0.1024` and `0.1028` return **16 mg/L**. The readings `0.09`, `0.10` and `0.16` put the third replicate outside the calibrated range.
 
-1. Open [B12 analysis](https://neal-lab-factory.vercel.app/#b12). **Start B12 example** opens a fresh review of the bundled Codex-written Python and runs the factory’s independent reference tests. You can also open an analysis order already submitted by a connected agent.
-2. Enter three simulated absorbance readings in AU. Try `0.1020`, `0.1024`, and `0.1028`. Save the readings. They stay with the order while you review the source.
-3. Inspect the exact Python, worker, numbered submission and reference results. The tests cover both calibration endpoints, unequal readings, a different slope, and a nonzero intercept. Approve the displayed submission and confirm your decision.
-4. Select **Run analysis** on the saved readings. The example returns **16 mg/L**. Try `0.09`, `0.10`, and `0.16` on the same release to see the third replicate put the sample outside the calibrated range. The result and its provenance remain available when you reopen the order.
-
-The fixture represents absorbance at 550 nm with a fixed simulated slope of 0.0064 AU per mg/L and zero intercept. All three readings must lie between 0.0192 and 0.1536 AU, inclusive. The evaluator interprets a bounded arithmetic subset of Python and checks each returned concentration against the frozen calibration. Scope is simulated absorbance inputs. The app records the input readings, pinned context, calibration, reviewer, and digest of the source that produced each result.
+The B12 fixture represents absorbance at 550 nm with a fixed simulated slope of 0.0064 AU per mg/L and zero intercept. All three readings must lie between 0.0192 and 0.1536 AU, inclusive. The evaluator interprets a bounded arithmetic subset of Python and checks each returned concentration against the frozen calibration. Scope is simulated absorbance inputs. The app records the input readings, pinned context, calibration, reviewer, and digest of the source that produced each result.
 
 ### Work orders and agents
 
-Open the [reviewer portal](https://neal-lab-factory.vercel.app/). The portal shows work orders, numbered submissions, checked instructions, artifacts and decision history. Under **Lab context**, create an example using the UV-visible spectrophotometer, or import your own lab and experiment JSON and create an order in **Work orders**.
+Open the [workspace](https://neal-lab-factory.vercel.app/) and choose **Work orders** under **Lab operations**. It shows work orders, numbered submissions, checked instructions, artifacts and decision history. To register an instrument or lab document, use **Add instrument**, **Add knowledge** or **Edit lab context** in a project. You can also import your own lab and experiment JSON with `POST /api/context/lab` and `POST /api/context/experiment`, then create an order in **Work orders**.
 
 To submit a newly created example from this directory, set `LAB_FACTORY_AGENT_TOKEN` to your issued agent token. Supply the open order ID shown in the portal and the worker name assigned to that token.
 
@@ -69,7 +62,7 @@ uv run --locked python examples/submit_remote_example.py "$order" \
 
 For a honey fixture upload or an analysis source upload with `--source` (local or hosted), save the claim ID when you take the order and pass it as `--claim-id ID` when uploading work from that claim. A bound upload requires that claim to still be active for your worker. Omitting the flag sends an untagged upload. For an open order, the uploader passes the payload as `untagged_artifact` to `claim_work_order`, which checks untagged eligibility before acquiring the claim.
 
-The prompt above uses zsh. In the browser, open the order and select **Refresh**. Inspect the instrument, command, wavelength, checks and digest, then approve the numbered submission or reject it with a reason. The portal opens the latest submission first and loads earlier artifacts and history on demand. A rejection reopens the order for an agent. The history records the reviewer identity used for each decision and the digest of each approved artifact.
+The prompt above uses zsh. In the workspace, open the order and select **Refresh**. Inspect the instrument, command, wavelength, checks and digest, then approve the numbered submission or reject it with a reason. The portal opens the latest submission first and loads earlier artifacts and history on demand. A rejection reopens the order for an agent. The history records the reviewer identity used for each decision and the digest of each approved artifact.
 
 To connect a Codex agent from a shell that has the token, run
 
@@ -78,7 +71,7 @@ codex mcp add lab-factory --url https://neal-lab-factory.vercel.app/mcp \
   --bearer-token-env-var LAB_FACTORY_AGENT_TOKEN
 ```
 
-Launch the agent from that environment. Its worker name is listed under **Agent access**. Your deployment administrator issues each worker its own token. [Hosted deployment and access management](docs/hosted.md)
+Launch the agent from that environment. Use the worker name that your deployment administrator assigned to the token. The administrator issues each worker its own token and lists the names in `LABFACTORY_AGENTS`. [Hosted deployment and access management](docs/hosted.md)
 
 ## Local quickstart
 
@@ -121,7 +114,7 @@ The document ID must match exactly one document across the order's pinned lab an
 
 ### Recover an abandoned claim
 
-In the reviewer portal, open the in-progress order, choose **Requeue claim**, and enter the reason. From the local CLI, read the active claim number with `wo show`, then requeue that specific claim. For example, if WO-1 shows `claim: 2`, run
+In **Work orders**, open the in-progress order, choose **Requeue claim**, and enter the reason. From the local CLI, read the active claim number with `wo show`, then requeue that specific claim. For example, if WO-1 shows `claim: 2`, run
 
 ```sh
 uv run --locked labfactory --db "$db" wo requeue WO-1 --claim 2 --by "Local reviewer" --reason "The worker disconnected"
@@ -131,6 +124,8 @@ The order reopens with its original pins, submissions and audit history. A stale
 
 ## Lab memory
 
+The workspace has no Lab memory screen. Use the `labfactory memory` commands below, the API routes or the MCP tool.
+
 Each lab keeps a memory that every project in the lab shares. It records instruments, calibrations, released procedures and apps, run outcomes, reviewer corrections, bench notes, maintenance and conventions. Rejection reasons, approved releases and run receipts are captured automatically. You add the rest by hand. A procedure released in one project can be offered to another project in the same lab, with a warning if an instrument, a maintenance record or the current calibration has changed since its release.
 
 Shared workspaces, meaning the default "Research workspace" and the built-in demo labs, keep memory per project. They have no stewards and take no hand-added notes, conventions, maintenance, calibrations or imports, so nothing in them is verified or reaches another project's drafting. Cross-project reuse works only in a registered lab.
@@ -139,7 +134,7 @@ Shared workspaces, meaning the default "Research workspace" and the built-in dem
 
 Everything the system learns on its own, and everything you add, starts as *observed*. Observed items are labeled "Not verified by a lab steward" and never enter drafting context or checks. A lab steward (normally the PI) can promote an observed note, correction or convention to *verified*, which makes it a citable lab document, or dismiss it with a reason. Only a steward verifies.
 
-The first steward of a lab can be added by anyone. After that, only a steward adds stewards. On the public hosted portal, steward names are accountability, not security.
+The first steward of a lab can be added by anyone. After that, only a steward adds stewards. On the public hosted site, steward names are accountability, not security.
 
 ### Try it locally
 
@@ -192,7 +187,7 @@ Credits: [allotropy](https://github.com/Benchling-Open-Source/allotropy) (MIT) r
 
 ### API and agent access
 
-The reviewer API serves memory under `/api/memory`. Writes record the signed-in reviewer as the actor.
+The hosted API serves memory under `/api/memory`. Writes record the signed-in reviewer as the actor.
 
 | Route | Use |
 | --- | --- |
@@ -207,7 +202,7 @@ Agents get the read-only MCP tool `get_lab_memory(lab_id, node_id, kind)` on the
 
 ## Web UI
 
-The combined reviewer portal runs at `/` and links to the EVOLVE evidence demos at `/evolve/`. The standalone researcher interface in `web/` provides sample projects, procedure and run-plan review, and browser-side analysis and simulation. To launch its sample mode or develop against its live API contract, see the [researcher web UI guide](web/README.md).
+The researcher workspace runs at `/` and is built from `../reference-ui/`. See the [workspace guide](../reference-ui/README.md). Tabular analysis and lab context open from buttons in the workspace. To start a tabular analysis, choose **Upload readings** on a project or **New analysis** on **Work orders**. To register instruments and lab documents, choose **Add instrument**, **Add knowledge** or **Edit lab context**.
 
 ## Reviewer API and remote workers
 
