@@ -18,6 +18,15 @@ test("an assay order returns to work orders and offers no agent setup", async ({
   await expect(page.getByRole("link", { name: "Connect a coding agent" })).toHaveCount(0);
 });
 
+test("a honey order returns to work orders", async ({ page, request, baseURL }) => {
+  const created = await request.post("/api/honey/orders", { data: {}, headers: { Origin: baseURL } });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  await page.goto("/#order/" + id);
+  await expect(page.getByText("This order is open for an agent to claim.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "← Work orders" })).toHaveAttribute("href", "#orders");
+});
+
 for (const hash of ["#agents", "#memory?lab=demo", "#b12", "#honey"]) {
   test(`old screen ${hash} lands on work orders`, async ({ page }) => {
     await page.goto("/" + hash);

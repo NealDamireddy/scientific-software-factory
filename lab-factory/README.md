@@ -34,14 +34,14 @@ uv run --locked python examples/find_references.py --instrument hanna-hi96800 "M
 
 The honey moisture and simulated B12 analyses are available through the API, CLI and MCP tools. The workspace has no screen for them.
 
-For honey moisture, `POST /api/honey/orders` opens an order for a connected coding agent. It pins the instrument, objective and four source records. The agent reads the linked publications, writes a calculation and numerical tests, and submits them over MCP. The example submitted for this demonstration is in `examples/honey-analysis.json`. To replay it on a new open order, run the following from `lab-factory/` with your issued agent token in `LAB_FACTORY_AGENT_TOKEN`. Replace `WO-N` with the new order ID and use the worker name assigned to your token.
+For honey moisture, `POST /api/honey/orders` opens an order for a connected coding agent. Send a same-origin JSON POST with the body `{}`. It pins the instrument, objective and four source records. The agent reads the linked publications, writes a calculation and numerical tests, and submits them over MCP. The example submitted for this demonstration is in `examples/honey-analysis.json`. To replay it on a new open order, run the following from `lab-factory/` with your issued agent token in `LAB_FACTORY_AGENT_TOKEN`. Replace `WO-N` with the new order ID and use the worker name assigned to your token.
 
 ```sh
 uv sync --locked
 uv run --locked python examples/submit_honey_analysis.py WO-N --worker lab-agent --url https://neal-lab-factory.vercel.app/mcp
 ```
 
-Review the submission in **Work orders**. The independent checks compare all 61 table entries with the International Honey Commission table and all 601 possible mean readings with the expected one-decimal results. Approve the numbered submission, then run it with `POST /api/honey/orders/{id}/run`. For example, readings of `1.4914` and `1.4916` on the Hanna HI96800 nD20 scale at 20 °C give **18.0 g water per 100 g honey**. The order keeps the inputs, result, reviewer and approved artifact digest.
+Review the submission in **Work orders**. The independent checks compare all 61 table entries with the International Honey Commission table and all 601 possible mean readings with the expected one-decimal results. Approve the numbered submission, then run it with `POST /api/honey/orders/{id}/run`, whose JSON body holds `readings` and optionally `submission`, the submission number. For example, readings of `1.4914` and `1.4916` on the Hanna HI96800 nD20 scale at 20 °C give **18.0 g water per 100 g honey**. The order keeps the inputs, result, reviewer and approved artifact digest.
 
 For B12, `POST /api/b12/orders` opens a review of the bundled Python and runs the factory’s independent reference tests. Save absorbance readings with `POST /api/b12/orders/{id}/readings`, approve the numbered submission in **Work orders**, then run a saved reading set at `POST /api/b12/orders/{id}/readings/{reading_id}/run`. The readings `0.1020`, `0.1024` and `0.1028` return **16 mg/L**. The readings `0.09`, `0.10` and `0.16` put the third replicate outside the calibrated range.
 
@@ -51,7 +51,7 @@ The B12 fixture represents absorbance at 550 nm with a fixed simulated slope of 
 
 Open the [workspace](https://neal-lab-factory.vercel.app/) and choose **Work orders** under **Lab operations**. It shows work orders, numbered submissions, checked instructions, artifacts and decision history. To register an instrument or lab document, use **Add instrument**, **Add knowledge** or **Edit lab context** in a project. You can also import your own lab and experiment JSON with `POST /api/context/lab` and `POST /api/context/experiment`, then create an order in **Work orders**.
 
-To submit a newly created example from this directory, set `LAB_FACTORY_AGENT_TOKEN` to your issued agent token. Supply the open order ID shown in the portal and the worker name assigned to that token.
+To submit a newly created example from this directory, set `LAB_FACTORY_AGENT_TOKEN` to your issued agent token. Supply the open order ID shown in the workspace under **Work orders** and the worker name assigned to that token.
 
 ```sh
 uv sync --locked
@@ -62,7 +62,7 @@ uv run --locked python examples/submit_remote_example.py "$order" \
 
 For a honey fixture upload or an analysis source upload with `--source` (local or hosted), save the claim ID when you take the order and pass it as `--claim-id ID` when uploading work from that claim. A bound upload requires that claim to still be active for your worker. Omitting the flag sends an untagged upload. For an open order, the uploader passes the payload as `untagged_artifact` to `claim_work_order`, which checks untagged eligibility before acquiring the claim.
 
-The prompt above uses zsh. In the workspace, open the order and select **Refresh**. Inspect the instrument, command, wavelength, checks and digest, then approve the numbered submission or reject it with a reason. The portal opens the latest submission first and loads earlier artifacts and history on demand. A rejection reopens the order for an agent. The history records the reviewer identity used for each decision and the digest of each approved artifact.
+The prompt above uses zsh. In the workspace, open the order and select **Refresh**. Inspect the instrument, command, wavelength, checks and digest, then approve the numbered submission or reject it with a reason. The workspace opens the latest submission first and loads earlier artifacts and history on demand. A rejection reopens the order for an agent. The history records the reviewer identity used for each decision and the digest of each approved artifact.
 
 To connect a Codex agent from a shell that has the token, run
 

@@ -34,7 +34,7 @@ jobs:
           cache-dependency-path: reference-ui/package-lock.json
       - run: npm ci
       - run: npm run typecheck
-      - run: node --test 'app/**/*.test.mjs'
+      - run: node --experimental-strip-types --test 'app/**/*.test.mjs'
       - run: node --experimental-strip-types scripts/export-skills.mjs --check
 
   integrated:

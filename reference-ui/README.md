@@ -17,11 +17,11 @@ Tabular intake can use a saved experiment and selected lab or project documents.
 
 A request in an experiment (a new experiment or **Add work**) sends the skills enabled in **Skills** to the worker that authors new work: `start` skills go to procedure drafts, `result` and `repeat` skills go to analysis apps, and skills without a stage go to both. Lab Factory also matches the objective and the project's instruments against the reference library, and the experiment's attached work shows both under **Agent briefing**. Text added to the reference library is pinned to new procedure work and can be cited. Text you supply in answer to a worker's source question is kept for your lab and reused on later work. **Lab library** in a project's registered lab context lists it and lets you share an entry with all labs; sharing cannot be undone.
 
-Use the sidebar for **Lab operations**, which opens **Work orders**, and for the **Reference library**. Tabular analysis opens from **Upload readings** on a project or **New analysis** on **Work orders**. Lab context opens from **Add instrument**, **Add knowledge** or **Edit lab context**. Older simulated experiments remain available in **All experiments**. Skills and record review can also run against local example data.
+Use the sidebar for **Lab operations**, which opens **Work orders**. Reach the **Reference library** from the **References** tab in Lab operations or from search. Tabular analysis opens from **Upload readings** on a project or **New analysis** on **Work orders**. Lab context opens from **Add instrument**, **Add knowledge** or **Edit lab context**. Older simulated experiments remain available in **All experiments**. Skills and record review can also run against local example data.
 
 ## Frontend development
 
-For hot reload, run the backend on port 8000 with `LABFACTORY_DEV_UI_ORIGIN=http://127.0.0.1:3100 npm start` from the repository root. From this directory run `npm ci` and `LABFACTORY_API_ORIGIN=http://127.0.0.1:8000 npm run dev -- --port 3100`. Next proxies the requests to Lab Factory. Run `npm run typecheck` and `node --experimental-strip-types --test app/*.test.mjs app/review-skills/*.test.mjs` here. Run `npm run test:lab` at the repository root after the combined build.
+For hot reload, run the backend on port 8000 with `LABFACTORY_DEV_UI_ORIGIN=http://127.0.0.1:3100 npm start` from the repository root. From this directory run `npm ci` and `LABFACTORY_API_ORIGIN=http://127.0.0.1:8000 npm run dev -- --port 3100`. Next proxies the requests to Lab Factory. Run `npm run typecheck` and `node --experimental-strip-types --test 'app/**/*.test.mjs'` here. Run `npm run build:lab` and then `npm run test:lab` at the repository root.
 
 ## Automatic experiment context
 

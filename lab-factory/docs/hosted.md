@@ -7,12 +7,14 @@ One Lab Factory Vercel deployment serves the researcher workspace at `/`, plus t
 For a Git deployment from this monorepo, set the Vercel project’s settings as follows.
 
 - Set **Root Directory** to `lab-factory`.
-- Enable **Include source files outside of the Root Directory in the Build Step**. The build reads `reference-ui/` and the npm lockfile from the repository root.
+- Enable **Include source files outside of the Root Directory in the Build Step**. The build reads `reference-ui/` and its lockfile.
 - Do not skip builds when only files outside the Root Directory change.
 - Leave the build, install and output commands unset. `vercel.json` supplies them.
 - Turn off preview deployments, or give Preview its own empty Blob store. A preview that has the production storage variables writes to the live database.
+- Connect the production Vercel project to Git only after this work merges, so the first Git build is main.
+- Disconnect or delete the `scientific-software-factory` and `lab-factory` Vercel projects. Their sources are no longer on main, so their builds would fail.
 
-Before merging, the owner also updates the repository’s main ruleset on GitHub. Require the checks `Workspace typecheck and unit tests`, `Workspace build and browser tests` and `backend` in place of the old checks, which no longer exist.
+The repository’s main ruleset on GitHub requires the checks `Workspace typecheck and unit tests`, `Workspace build and browser tests` and `backend`.
 
 ## CLI upload
 

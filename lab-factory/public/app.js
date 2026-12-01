@@ -463,8 +463,8 @@ function showOrder(data, assay) {
   const honey = isHoneyOrder(order);
   const tabular = isTabularOrder(order);
   const back = element("div", undefined, "nav-back");
-  const link = element("a", tabular ? "← Analysis workspace" : brief ? "← Reference library" : "← Work orders");
-  link.href = tabular ? "#analysis" : brief ? "#references?" + new URLSearchParams({instrument: brief.instrument.id, q: brief.query}) : "#orders";
+  const link = element("a", tabular ? "← Analysis workspace" : brief && !honey ? "← Reference library" : "← Work orders");
+  link.href = tabular ? "#analysis" : brief && !honey ? "#references?" + new URLSearchParams({instrument: brief.instrument.id, q: brief.query}) : "#orders";
   back.append(link);
   const statusLine = element("div", undefined, "order-title");
   statusLine.append(element("span", order.id), status(statuses[order.status], order.status));
