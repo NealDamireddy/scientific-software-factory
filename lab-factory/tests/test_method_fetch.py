@@ -202,3 +202,53 @@ def test_extract_truncates_at_line_boundary():
     assert len(text.encode()) <= library.MAX_TEXT_BYTES
     assert text.endswith("x" * 99)
     assert all(len(part) == 99 for part in text.split("\n"))
+
+
+def test_connects_to_checked_ip_not_fresh_lookup():
+    calls = []
+
+    def resolve(host, port, *a, **k):
+        calls.append(host)
+        ip = "93.184.216.34" if len(calls) == 1 else "127.0.0.1"
+        return [(2, 1, 6, "", (ip, port))]
+
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return ok()
+
+    got = f.fetch_url(client(handler), "https://good.example/p", resolve=resolve)
+    req = seen[0]
+    assert req.url.host == "93.184.216.34"
+    assert req.headers["host"] == "good.example"
+    assert req.extensions["sni_hostname"] == "good.example"
+    assert got.url == "https://good.example/p"
+
+
+def test_redirect_hop_is_pinned_too():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if len(seen) == 1:
+            return httpx.Response(302, headers={"location": "https://other.example:8443/z"})
+        return ok()
+
+    f.fetch_url(client(handler), "https://good.example/", resolve=resolver({"other.example": "8.8.8.8"}))
+    hop = seen[1]
+    assert hop.url.host == "8.8.8.8" and hop.url.port == 8443 and hop.url.path == "/z"
+    assert hop.headers["host"] == "other.example:8443"
+    assert hop.extensions["sni_hostname"] == "other.example"
+
+
+def test_ipv6_literal_is_bracketed_in_pinned_url():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return ok()
+
+    f.fetch_url(client(handler), "https://v6.example/", resolve=resolver({"v6.example": "2606:4700:4700::1111"}))
+    assert seen[0].url.host == "2606:4700:4700::1111"
+    assert seen[0].headers["host"] == "v6.example"

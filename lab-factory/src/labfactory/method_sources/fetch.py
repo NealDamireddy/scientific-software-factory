@@ -43,7 +43,8 @@ def new_client() -> httpx.Client:
     return httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=False, headers={"User-Agent": USER_AGENT})
 
 
-def check_url(url: str, resolve=socket.getaddrinfo) -> None:
+def check_url(url: str, resolve=socket.getaddrinfo) -> list[str]:
+    """Refuse non-https URLs and non-public addresses; return the checked addresses."""
     parts = urlsplit(url)
     if parts.scheme != "https":
         raise FetchRefused("Only https URLs are allowed.")
@@ -58,22 +59,35 @@ def check_url(url: str, resolve=socket.getaddrinfo) -> None:
     addresses = [info[4][0] for info in infos]
     if not addresses:
         raise FetchRefused(f"Could not resolve {host}.")
+    checked: list[str] = []
     for address in addresses:
         try:
-            is_global = ipaddress.ip_address(address.split("%")[0]).is_global
+            ip = ipaddress.ip_address(address.split("%")[0])
         except ValueError as exc:
             raise FetchRefused(f"Unusable address for {host}.") from exc
-        if not is_global:
+        if not ip.is_global:
             raise FetchRefused(f"{host} resolves to a non-public address.")
+        checked.append(str(ip))
+    return checked
 
 
 def fetch_url(client: httpx.Client, url: str, *, resolve=socket.getaddrinfo) -> Fetched:
     current = url
     for hop in range(MAX_REDIRECTS + 1):
-        check_url(current, resolve)
+        pinned_ip = check_url(current, resolve)[0]
+        parts = urlsplit(current)
+        # Connect to the address we checked (no second lookup); keep Host and TLS SNI/cert on the real name.
+        host_header = parts.hostname + (f":{parts.port}" if parts.port else "")
+        pinned_url = httpx.URL(current).copy_with(host=pinned_ip)
         client.cookies.clear()
         try:
-            with client.stream("GET", current, follow_redirects=False) as response:
+            with client.stream(
+                "GET",
+                pinned_url,
+                headers={"Host": host_header},
+                extensions={"sni_hostname": parts.hostname},
+                follow_redirects=False,
+            ) as response:
                 client.cookies.clear()
                 if response.status_code in _REDIRECT_STATUSES:
                     location = response.headers.get("location")
