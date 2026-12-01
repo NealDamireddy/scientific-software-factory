@@ -23,6 +23,10 @@ class NotFound(LookupError):
     """The requested record or revision does not exist."""
 
 
+class TransactionLost(sqlite3.OperationalError):
+    """The open transaction ended inside a savepoint, so its earlier writes are gone too."""
+
+
 _SCHEMA = {
     "research_app_projects": """
     CREATE TABLE IF NOT EXISTS research_app_projects (app_id TEXT PRIMARY KEY, project_id TEXT NOT NULL)""",
@@ -248,6 +252,64 @@ _SCHEMA = {
         FOREIGN KEY (work_order_id, submission) REFERENCES submissions(work_order_id, number)
     )
     """,
+    "memory_nodes": """
+    CREATE TABLE IF NOT EXISTS memory_nodes (
+        id TEXT PRIMARY KEY, lab_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('instrument','protocol','application','run','calibration','note','maintenance','convention','person')),
+        ref TEXT, project_id TEXT, source_kind TEXT NOT NULL, source_ref TEXT NOT NULL, source_digest TEXT,
+        body TEXT NOT NULL, actor TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "memory_nodes_lab": "CREATE INDEX IF NOT EXISTS memory_nodes_lab ON memory_nodes(lab_id, kind, ref)",
+    "memory_edges": """
+    CREATE TABLE IF NOT EXISTS memory_edges (
+        src TEXT NOT NULL REFERENCES memory_nodes(id), dst TEXT NOT NULL REFERENCES memory_nodes(id),
+        kind TEXT NOT NULL CHECK (kind IN ('uses_instrument','ran','calibrated_with','calibrates','about','supersedes','derived_from','performed_by','in_project')),
+        ref TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (src, dst, kind, ref)
+    )
+    """,
+    "memory_edges_dst": "CREATE INDEX IF NOT EXISTS memory_edges_dst ON memory_edges(dst, kind)",
+    "memory_reviews": """
+    CREATE TABLE IF NOT EXISTS memory_reviews (
+        id INTEGER PRIMARY KEY, node_id TEXT NOT NULL REFERENCES memory_nodes(id),
+        decision TEXT NOT NULL CHECK (decision IN ('verified','dismissed','retired')),
+        actor TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', lab_revision INTEGER,
+        at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "memory_reviews_node": "CREATE INDEX IF NOT EXISTS memory_reviews_node ON memory_reviews(node_id, id)",
+    "memory_stewards": """
+    CREATE TABLE IF NOT EXISTS memory_stewards (
+        lab_id TEXT NOT NULL, person TEXT NOT NULL, added_by TEXT NOT NULL,
+        at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (lab_id, person)
+    )
+    """,
+    "memory_release_basis": """
+    CREATE TABLE IF NOT EXISTS memory_release_basis (
+        resource_id TEXT NOT NULL, submission INTEGER, instrument_id TEXT NOT NULL,
+        instrument_digest TEXT, calibration_node TEXT,
+        recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (resource_id, instrument_id)
+    )
+    """,
+    "memory_reuse_decisions": """
+    CREATE TABLE IF NOT EXISTS memory_reuse_decisions (
+        id INTEGER PRIMARY KEY, resource_id TEXT NOT NULL, target_project TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK (decision IN ('allow','deny')), warnings_digest TEXT,
+        actor TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "memory_reuse_requests": """
+    CREATE TABLE IF NOT EXISTS memory_reuse_requests (
+        resource_id TEXT NOT NULL, target_project TEXT NOT NULL, requested_by TEXT NOT NULL,
+        at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (resource_id, target_project)
+    )
+    """,
+    "memory_files": """
+    CREATE TABLE IF NOT EXISTS memory_files (
+        digest TEXT PRIMARY KEY, name TEXT, size INTEGER, data BLOB NOT NULL
+    )
+    """,
     "worker_heartbeats": """
     CREATE TABLE IF NOT EXISTS worker_heartbeats (worker TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)""",
 }
@@ -264,6 +326,9 @@ class Store:
     storage_errors = (sqlite3.Error,)
     omit_optional_writes = False
     attempted_optional_write = False
+    # Replay history into lab memory when its tables are first created. A local
+    # file does this in milliseconds; hosted stores turn it off (see _RequestStore).
+    backfill_memory_on_open = True
 
     def include_optional_write(self) -> bool:
         """Register an optional write that a capacity-limited snapshot may omit on replay."""
@@ -315,6 +380,9 @@ class Store:
                 if "research_experiment_requests" not in existing:
                     from .research_experiments import migrate_requests
                     migrate_requests(connection)
+                if "memory_nodes" not in existing and self.backfill_memory_on_open:
+                    from .memory_capture import backfill
+                    backfill(self)
                 if legacy_orders and connection.execute("PRAGMA foreign_key_check").fetchone():
                     raise RuntimeError("Lab database upgrade found an invalid foreign key")
         finally:
@@ -378,6 +446,29 @@ class Store:
         with self.connection:
             yield self.connection
 
+    @contextmanager
+    def savepoint(self, name: str) -> Iterator[sqlite3.Connection]:
+        """Inside an open transaction, undo only this block's writes if it raises.
+
+        A hosted request marks itself rollback-only when a joined transaction
+        fails. The savepoint has already undone this block, so that mark is
+        cleared and the rest of the transaction can still commit.
+        """
+        rollback_only = getattr(self, "_rollback_only", False)
+        self.connection.execute(f"SAVEPOINT {name}")
+        try:
+            yield self.connection
+        except BaseException:
+            try:
+                self.connection.execute(f"ROLLBACK TO {name}")
+            except self.storage_errors as exc:
+                raise TransactionLost(f"The transaction ended inside savepoint {name}") from exc
+            if hasattr(self, "_rollback_only"):
+                self._rollback_only = rollback_only
+            self.connection.execute(f"RELEASE {name}")
+            raise
+        self.connection.execute(f"RELEASE {name}")
+
     def _append_revision(self, kind: str, record_id: str, data: dict) -> Revision:
         latest = self.connection.execute(
             "SELECT number, digest FROM records WHERE kind = ? AND id = ? "
@@ -405,9 +496,26 @@ class Store:
             raise NotFound(f"unknown {kind} {record_id}{revision}")
         return json.loads(result["body"]), Revision(result["number"], result["digest"])
 
-    def put_lab(self, lab: Lab) -> Revision:
-        validated = lab_from_dict(_record_data(lab))
+    def put_lab(self, lab: Lab, *, memory_documents: bool = False) -> Revision:
+        """Save a lab revision.
+
+        Documents whose id starts with ``memory:`` are verified lab memory. Only
+        memory.promote and memory.retire change them (``memory_documents=True``).
+        Every other write ignores the ones it is given and keeps the current
+        set, so a stale or edited lab file can neither forge one nor bring back
+        a retired one.
+        """
+        data = _record_data(lab)
         with self.transaction():
+            if not memory_documents:
+                latest = self.connection.execute(
+                    "SELECT body FROM records WHERE kind = 'lab' AND id = ? ORDER BY number DESC LIMIT 1",
+                    (data["id"],)).fetchone()
+                current = [d for d in json.loads(latest["body"])["documents"] if d["id"].startswith("memory:")
+                           ] if latest is not None else []
+                data = {**data, "documents": [
+                    *(d for d in data["documents"] if not d["id"].startswith("memory:")), *current]}
+            validated = lab_from_dict(data)
             return self._append_revision("lab", validated.id, to_dict(validated))
 
     def get_lab(self, lab_id: str, number: int | None = None) -> tuple[Lab, Revision]:

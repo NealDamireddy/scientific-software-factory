@@ -58,6 +58,14 @@ A private Vercel Blob store can hold the SQLite snapshot, capped at 8 MiB. Each 
 
 Remote artifacts are limited to 128 KiB of compact UTF-8 JSON, 256 steps, 256 settings per action and 256 characters per instrument ID or command. Reviewer JSON imports are limited to 1 MiB per request.
 
+Lab memory starts empty on a hosted database. A request never replays history into it, because on Turso each statement is a round trip and an existing database could need more time than one request has. After the first deploy that includes lab memory, build it from existing releases, rejections and runs once, from a machine with the same storage variables set:
+
+```bash
+TURSO_DATABASE_URL=… TURSO_AUTH_TOKEN=… uv run --locked labfactory memory backfill --hosted
+```
+
+Use `BLOB_READ_WRITE_TOKEN=…` instead for a Blob store, or `LABFACTORY_LOCAL_DB=…` for a local hosted-mode database. Each release and run is recorded as of when it happened, so calibrations and maintenance entered before the backfill still count as changes since then. The command holds the database's write lock until it finishes, so run it when the site is quiet. It prints how many rows it replayed and skipped; running it again changes nothing.
+
 ## Production configuration
 
 Link the project directory to the intended Vercel project. For a private Blob snapshot or Blob-backed uploads, connect a private Blob store to Production so the integration supplies `BLOB_READ_WRITE_TOKEN`. Set the origin and identity variables below, then redeploy.
@@ -79,7 +87,7 @@ uv run --locked python -c 'from getpass import getpass; from labfactory.hosted_a
 
 Preserve the map entries for identities that continue to need access. After changing the production environment, deploy the project again. Restrict or retire previous deployment URLs that still use the old environment. Named reviewer sessions expire after eight hours. Changing a reviewer’s verifier or the session signing key invalidates affected sessions on the new deployment.
 
-Give each agent only its own bearer token and worker name. The four MCP tools list work, retrieve pinned context, claim and submit for analysis and procedure orders. Procedure drafts use four more: `claim_procedure_draft` leases the next queued draft, `submit_procedure_draft` records an authored draft after the server verifies it, `fail_procedure_draft` reports a failed attempt, and `worker_check_in` tells the site the worker is connected. A reviewer can approve or reject using the portal or the reviewer API. The release event records the reviewer identity, submission number and reviewed artifact digest. The Vercel project and storage administrators are trusted to manage credentials and stored data.
+Give each agent only its own bearer token and worker name. The four work-order MCP tools list work, retrieve pinned context, claim and submit for analysis and procedure orders, and the read-only `get_lab_memory` reads what the lab has learned. Procedure drafts use four more: `claim_procedure_draft` leases the next queued draft, `submit_procedure_draft` records an authored draft after the server verifies it, `fail_procedure_draft` reports a failed attempt, and `worker_check_in` tells the site the worker is connected. A reviewer can approve or reject using the portal or the reviewer API. The release event records the reviewer identity, submission number and reviewed artifact digest. The Vercel project and storage administrators are trusted to manage credentials and stored data.
 
 ## Background worker
 

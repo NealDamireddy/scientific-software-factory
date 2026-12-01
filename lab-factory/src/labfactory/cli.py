@@ -51,9 +51,95 @@ def _parser() -> argparse.ArgumentParser:
     requeue.add_argument("--claim", type=int, required=True, metavar="CLAIM_ID")
     requeue.add_argument("--by", required=True, metavar="REVIEWER")
     requeue.add_argument("--reason", required=True, metavar="TEXT")
+    _memory_parser(groups)
     groups.add_parser("serve", help="serve the agent tools over stdio")
     groups.add_parser("worker", add_help=False, help="run the background worker (see labfactory worker --help)")
     return parser
+
+
+def _memory_parser(groups) -> None:
+    memory = groups.add_parser("memory", help="lab memory graph").add_subparsers(dest="command", required=True)
+
+    def command(name, *positional, by=False, **options):
+        sub = memory.add_parser(name)
+        for argument in positional:
+            sub.add_argument(argument)
+        for flag, kwargs in options.items():
+            sub.add_argument("--" + flag.replace("_", "-"), **kwargs)
+        if by:
+            sub.add_argument("--by", required=True, metavar="NAME")
+        return sub
+
+    command("overview", "lab")
+    command("node", "id", depth=dict(type=int, default=1))
+    command("queue", "lab")
+    command("note", "lab", text=dict(required=True), type=dict(choices=("correction", "deviation", "failure", "general"),
+            default="general"), about=dict(action="append", default=[], metavar="NODE"), by=True)
+    command("convention", "lab", text=dict(required=True), by=True)
+    command("maintenance", "lab", "instrument", text=dict(required=True),
+            event=dict(choices=("maintenance", "incident"), default="maintenance"), at=dict(metavar="DATE"), by=True)
+    command("calibration", "lab", "instrument", file=dict(type=Path, required=True), by=True)
+    command("promote", "id", note=dict(default=""), by=True)
+    command("dismiss", "id", reason=dict(required=True), by=True)
+    command("retire", "id", reason=dict(required=True), by=True)
+    command("steward", "lab", "person", by=True)
+    reuse = command("reuse", "resource", "project", note=dict(required=True), by=True)
+    reuse.add_argument("decision", choices=("allow", "deny"))
+    command("import", "lab", "file", vendor=dict(), instrument=dict(), by=True)
+    command("backfill", hosted=dict(action="store_true",
+                                    help="backfill the hosted database configured in the environment, not --db"))
+    command("demo")
+
+
+def _memory(args, store: Store) -> dict:
+    from . import memory, memory_capture, memory_read, memory_reuse
+    c = args.command
+    if c == "overview":
+        return memory_read.overview(store, args.lab)
+    if c == "node":
+        return memory_read.node_detail(store, args.id, args.depth)
+    if c == "queue":
+        return memory_read.queue(store, args.lab)
+    if c == "note":
+        return memory.add_note(store, args.lab, args.by, args.text, args.type, tuple(args.about))
+    if c == "convention":
+        return memory.add_convention(store, args.lab, args.by, args.text)
+    if c == "maintenance":
+        return memory.add_maintenance(store, args.lab, args.instrument, args.by, args.text, args.event, args.at)
+    if c == "calibration":
+        data = json.loads(args.file.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+        return memory.add_calibration(store, args.lab, args.instrument, args.by, data)
+    if c == "promote":
+        return memory.promote(store, args.id, args.by, args.note)
+    if c in ("dismiss", "retire"):
+        return getattr(memory, c)(store, args.id, args.by, args.reason)
+    if c == "steward":
+        return memory.add_steward(store, args.lab, args.person, args.by)
+    if c == "reuse":
+        return memory_reuse.decide_reuse(store, args.resource, args.project, args.by, args.decision, args.note)
+    if c == "import":
+        from . import memory_import
+        path = Path(args.file)
+        if path.is_dir():
+            filename, data = path.resolve().name + ".zip", _zip_directory(path)
+        else:
+            filename, data = path.name, path.read_bytes()
+        return memory_import.import_file(store, args.lab, args.by, filename, data, args.vendor, args.instrument)
+    if c == "backfill":
+        return memory_capture.backfill(store)
+    return memory_reuse.seed_demo(store)
+
+
+def _zip_directory(path: Path) -> bytes:
+    import io
+    import zipfile
+    out = io.BytesIO()
+    root = path.resolve()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for item in sorted(root.rglob("*")):
+            if item.is_file() and not item.is_symlink():
+                archive.write(item, f"{root.name}/{item.relative_to(root).as_posix()}")
+    return out.getvalue()
 
 
 def _one_line(text: str) -> str:
@@ -117,6 +203,9 @@ def _operate(args, store: Store) -> None:
         else:
             print(procedure_drafts.add_source(store, args.id, "operator", args.title, args.file.read_text(encoding="utf-8")))
         return
+    if args.group == "memory":
+        print(json.dumps(_memory(args, store), indent=2, sort_keys=True))
+        return
     if args.group in ("lab", "experiment"):
         data = json.loads(args.file.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
         if args.group == "lab":
@@ -175,6 +264,15 @@ def main(argv: list[str] | None = None) -> int:
             from .mcp_server import build_server
 
             build_server(args.db).run(transport="stdio")
+        elif args.group == "memory" and args.command == "backfill" and args.hosted:
+            from .hosted_storage import HostedStorageError, run_store
+            from .memory_capture import backfill
+
+            try:
+                print(json.dumps(run_store(backfill, write=True), indent=2, sort_keys=True))
+            except HostedStorageError as exc:
+                print(f"error: {_one_line(str(exc))}", file=sys.stderr)
+                return 1
         else:
             with Store(args.db) as store:
                 _operate(args, store)

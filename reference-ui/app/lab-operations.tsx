@@ -7,7 +7,7 @@ import reviewerDocument from "../../lab-factory/public/index.html?reviewer-templ
 
 export const labViews: Record<string, string> = {
   orders: "Work orders", order: "Submission review", references: "Reference library",
-  analysis: "Tabular analysis", context: "Lab context", agents: "Agent access",
+  analysis: "Tabular analysis", context: "Lab context", memory: "Lab memory", agents: "Agent access",
   b12: "B12 analysis", honey: "Honey moisture",
 };
 

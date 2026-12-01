@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import asdict
-from functools import wraps
+from functools import partial, wraps
 
 from . import analysis_requests, briefing, offline_app, source_drafter, stage_plot, workers
 from .artifacts import ARTIFACT_EXAMPLES, ArtifactError
@@ -33,12 +33,15 @@ B12_INSTRUCTIONS = (
 )
 
 
-def _return_domain_errors(method):
+_DOMAIN_ERRORS = (NotFound, WorkOrderError, ArtifactError)
+
+
+def _return_domain_errors(method, errors=_DOMAIN_ERRORS):
     @wraps(method)
     def call(*args, **kwargs):
         try:
             return method(*args, **kwargs)
-        except (NotFound, WorkOrderError, ArtifactError) as exc:
+        except errors as exc:
             return {"error": str(exc)}
     return call
 
@@ -61,6 +64,24 @@ class AgentTools:
     def __init__(self, store: Store):
         self._store = store
         self._orders = WorkOrders(store)
+
+    @partial(_return_domain_errors, errors=(*_DOMAIN_ERRORS, ContextError))
+    def get_lab_memory(self, lab_id: str, node_id: str = "", kind: str = "") -> dict:
+        from . import memory, memory_read
+        if node_id:
+            detail = memory_read.node_detail(self._store, node_id, depth=1)
+            if detail["node"]["lab_id"] != lab_id:
+                raise NotFound(f"unknown memory node {node_id}")
+            return detail
+        if kind and kind not in memory.NODE_KINDS:
+            raise ContextError(f"kind must be one of {', '.join(memory.NODE_KINDS)}")
+        result = memory_read.overview(self._store, lab_id)
+        if kind:
+            with self._store.read_transaction() as db:
+                rows = db.execute("SELECT id FROM memory_nodes WHERE lab_id=? AND kind=? "
+                                  "ORDER BY created_at DESC, rowid DESC LIMIT 50", (lab_id, kind)).fetchall()
+                result["nodes"] = [memory.get_node(db, row[0]) for row in rows]
+        return result
 
     @_return_domain_errors
     def list_work_orders(self, status: str = "open") -> list[dict] | dict:

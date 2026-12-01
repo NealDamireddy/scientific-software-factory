@@ -1,10 +1,11 @@
 """Resolve an investigation against the selected project's registered records."""
 from dataclasses import replace
+from functools import cache
 import json
 import re
 from uuid import UUID
 
-from . import (analysis_context, analysis_requests, briefing, experiment_catalog, first_draft,
+from . import (analysis_context, analysis_requests, briefing, experiment_catalog, first_draft, memory_reuse,
                procedure_drafts, research_experiments, source_drafter, tabular_service)
 from . import library as texts
 from .context import ContextError, Experiment, Lab, canonical_digest, canonical_json, to_dict
@@ -459,9 +460,12 @@ def resolve(store, actor, data):
             raise WorkOrderError("This ID was already used for another experiment.")
         all_assets = resources(store, project, include_history=True)
         assets = _current_project_resources(all_assets)
+        # Work from other projects costs many reads, so it is loaded only once this project has no match.
+        foreign = cache(lambda: memory_reuse.foreign_resources(store, project))
         kind = choices.get("kind") or intent(objective)
         if not kind:
-            named_kinds = {"app" if a["kind"] == "data" else a["kind"] for a in _named(objective.casefold(), assets)}
+            named = _named(objective.casefold(), assets) or _named(objective.casefold(), foreign())
+            named_kinds = {"app" if a["kind"] == "data" else a["kind"] for a in named}
             if len(named_kinds) == 1:
                 kind = named_kinds.pop()
         if not kind and data.get("start_experiment") and not experiment and _scientific_question(objective):
@@ -484,9 +488,15 @@ def resolve(store, actor, data):
             if question:
                 return question
         categories = ["procedure", "app"] if "app" in kinds else ["procedure"]
-        for category in categories:
+        handled, labs = set(), {}
+        # Work from another project in this lab is considered only when this project has no option of its own.
+        for category, scope in ((c, s) for c in categories for s in (assets, None)):
+            if category in handled:
+                continue
+            if scope is None:
+                scope = assets + [a for a in foreign() if a["kind"] == category]
             reference_only = category == "procedure" and category not in kinds
-            pool = [a for a in assets if a["kind"] == category and a["status"] in ("ready", "released")]
+            pool = [a for a in scope if a["kind"] == category and a["status"] in ("ready", "released")]
             options = _candidates(objective, pool, category)
             if reference_only and not _terms(objective) and not re.search(_PROC, objective, re.I):
                 options = []
@@ -495,7 +505,7 @@ def resolve(store, actor, data):
             if reference_only and source_procedure and not options:
                 options = [a for a in pool if a["id"] == source_procedure]
             if not options and not reference_only:
-                options = [a for a in assets if a["kind"] == category and a["title"].casefold() == objective.casefold()]
+                options = [a for a in scope if a["kind"] == category and a["title"].casefold() == objective.casefold()]
             if category == "app" and len(datasets) > 1:
                 digests = sorted(d["digest"] for d in datasets)
                 options = [a for a in options if not a.get("tabular") and not a.get("dataset_digest")
@@ -514,6 +524,11 @@ def resolve(store, actor, data):
                 options = []
             if not reference_only and re.search(r"\b(?:brand[- ]new|create a new|build a new|draft a new)\b", objective, re.I):
                 options = []
+            if not options and scope is assets and any(a["kind"] == category for a in foreign()):
+                continue
+            if scope is not assets:
+                options = memory_reuse.annotate(store, project, options, labs)
+            handled.add(category)
             choice = choices.get(category)
             weak_match = (len(options) == 1 and options[0]["id"] != source_procedure
                           and not _named(objective.casefold(), options)
@@ -538,9 +553,17 @@ def resolve(store, actor, data):
             elif options:
                 prompt = {"procedure": "Which project procedure fits this request?",
                           "app": "Which project analysis app fits this request?"}[category]
-                options = [(a["id"], a["title"] + " · " + a["id"]) for a in options]
+                options = [(a["id"], memory_reuse.option_label(store, a)) for a in options]
                 options.append(("new", "Continue without a procedure" if reference_only else "Create a new " + category))
                 return _question(category, prompt, options)
+        waiting = [a for a in picked.values() if a.get("reuse") == "needs_decision"]
+        if waiting:
+            # The request is recorded for the steward queue; the researcher can ask again or start new work.
+            for item in waiting:
+                memory_reuse.request_decision(db, item["id"], project, actor)
+            return {**_question(waiting[0]["kind"], *memory_reuse.waiting_question(waiting[0], waiting[0]["kind"] not in kinds)),
+                    "needs_decision": [{field: item[field] for field in ("id", "kind", "title", "origin_project", "warnings")}
+                                       for item in waiting], "message": memory_reuse.MESSAGE}
         selected = [dict(dataset, reused=True) for dataset in datasets]
         if "procedure" in picked and "procedure" not in kinds:
             selected.append(dict(picked["procedure"], reused=True))

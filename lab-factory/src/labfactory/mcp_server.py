@@ -59,5 +59,11 @@ def build_server(db_path: str) -> FastMCP:
         with Store(db_path) as store:
             return AgentTools(store).fail_procedure_draft(worker, work_order_id, token, error)
 
+    @server.tool()
+    def get_lab_memory(lab_id: str, node_id: str = "", kind: str = "") -> dict:
+        """Read what this lab has learned: instruments, calibrations, protocols, runs and notes. Items marked verified: false have not been checked by a lab steward."""
+        with Store(db_path) as store:
+            return AgentTools(store).get_lab_memory(lab_id, node_id, kind)
+
     reference_resources.register(server)
     return server

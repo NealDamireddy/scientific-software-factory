@@ -135,6 +135,8 @@ def create(store, experiment_id, reviewer, *, previous=None, demo=False):
         if previous is not None:
             briefing.copy(store, previous, order.id)
             library.copy(store, previous, order.id)
+        from . import memory_capture
+        memory_capture.on_supersede(store, previous, order.id)
         return order
 
 

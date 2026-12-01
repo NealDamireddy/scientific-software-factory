@@ -141,4 +141,10 @@ def run(store, order_id, reviewer, readings, submission=None):
             "SELECT id, created_at, receipt FROM honey_runs WHERE work_order_id=? AND submission=? "
             "AND actor=? AND readings_digest=?", key,
         ).fetchone()
+        try:
+            from .memory_capture import on_run
+
+            on_run(store, "honey_run", str(row["id"]), json.loads(row["receipt"]))
+        except Exception:  # memory must never fail a run
+            pass
         return _receipt(row)

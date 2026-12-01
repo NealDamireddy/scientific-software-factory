@@ -483,7 +483,7 @@ The client maps `Pin["kind"]` to the path: `lab` to `labs`, `project` to
 `GET /labs/{lab}/agent-setup`
 
 - Response `200`: `AgentSetup`: copy-ready MCP setup for Claude Code, Codex
-  and Cursor that matches `lab-factory/README.md`, the four MCP tools with the
+  and Cursor that matches `lab-factory/README.md`, the coding agent's five MCP tools with the
   docstrings from `mcp_server.py` as descriptions, and the work-order
   `SKILL.md`.
 

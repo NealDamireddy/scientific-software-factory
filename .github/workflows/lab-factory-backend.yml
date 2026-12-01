@@ -25,5 +25,5 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --locked --python 3.13
+      - run: uv sync --locked --python 3.13 --extra importers
       - run: uv run --frozen pytest -q tests

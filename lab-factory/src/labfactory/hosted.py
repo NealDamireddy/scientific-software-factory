@@ -2,9 +2,11 @@
 
 from dataclasses import asdict
 from functools import partial
+import base64
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 from urllib.parse import quote, urlsplit
 
@@ -24,6 +26,7 @@ from .context import ContextError, experiment_from_dict, lab_from_dict, unique_f
 from .hosted_auth import Access, PUBLIC_REVIEWER, SESSION_COOKIE, SESSION_SECONDS
 from .hosted_mcp import make_mcp_app
 from .hosted_storage import HostedStorageError, run_store
+from .memory import NotSteward
 from .store import NotFound
 from .workorders import WorkOrderError, WorkOrders
 
@@ -697,12 +700,107 @@ async def decide(request):
     return _response({"id": order.id, "status": order.status})
 
 
+_MEMORY_ENTRIES = {
+    "notes": ({"text"}, {"note_type", "about"}),
+    "conventions": ({"text"}, set()),
+    "maintenance": ({"instrument_id", "text"}, {"event", "occurred_at"}),
+    "calibrations": ({"instrument_id", "calibration"}, set()),
+    "stewards": ({"person"}, set()),
+    "imports": ({"filename", "content_base64"}, {"vendor", "instrument_id"}),
+}
+_MEMORY_ACTIONS = {"promote": (set(), {"note"}), "dismiss": ({"reason"}, set()), "retire": ({"reason"}, set())}
+
+
+def _memory_body(data, required, optional):
+    if not required <= set(data) or set(data) - required - optional:
+        raise HTTPException(400, f"Supply {', '.join(sorted(required))}"
+                            + (f" and optionally {', '.join(sorted(optional))}." if optional else "."))
+    from .memory import require_finite
+    require_finite(data)
+    return data
+
+
+async def memory_lab(request):
+    lab_id = request.path_params["lab_id"]
+    _reviewer(request)
+    from . import memory_read
+    read = memory_read.queue if request.url.path.endswith("/queue") else memory_read.overview
+    return _response(await run_in_threadpool(run_store, lambda store: read(store, lab_id)))
+
+
+async def memory_entry(request):
+    actor = _reviewer(request)
+    lab_id, entry = request.path_params["lab_id"], request.path_params["entry"]
+    if entry not in _MEMORY_ENTRIES:
+        raise HTTPException(404, "Unknown memory entry.")
+    d = _memory_body(await _json_body(request, 6 * 1024 * 1024 if entry == "imports" else BODY_LIMIT),
+                     *_MEMORY_ENTRIES[entry])
+    from . import memory
+
+    def add(store):
+        if entry == "notes":
+            return memory.add_note(store, lab_id, actor, d["text"], d.get("note_type", "general"), d.get("about", []))
+        if entry == "conventions":
+            return memory.add_convention(store, lab_id, actor, d["text"])
+        if entry == "maintenance":
+            return memory.add_maintenance(store, lab_id, d["instrument_id"], actor, d["text"],
+                                          d.get("event", "maintenance"), d.get("occurred_at"))
+        if entry == "calibrations":
+            return memory.add_calibration(store, lab_id, d["instrument_id"], actor, d["calibration"])
+        if entry == "imports":
+            from . import memory_import
+            try:
+                content = base64.b64decode(d["content_base64"], validate=True)
+            except (TypeError, ValueError):
+                raise ContextError("content_base64 must be base64 text") from None
+            return memory_import.import_file(store, lab_id, actor, d["filename"], content,
+                                             d.get("vendor"), d.get("instrument_id"))
+        return memory.add_steward(store, lab_id, d["person"], actor)
+
+    return _response(await run_in_threadpool(run_store, add, write=True), 201)
+
+
+async def memory_node(request):
+    _reviewer(request)
+    depth = request.query_params.get("depth", "1")
+    if not re.fullmatch(r"[0-9]{1,3}", depth):
+        raise HTTPException(400, "depth must be a whole number from 1 to 3.")
+    from . import memory_read
+    return _response(await run_in_threadpool(
+        run_store, lambda store: memory_read.node_detail(store, request.path_params["id"], int(depth))))
+
+
+async def memory_review(request):
+    actor = _reviewer(request)
+    id, action = request.path_params["id"], request.path_params["action"]
+    if action not in _MEMORY_ACTIONS:
+        raise HTTPException(404, "Unknown memory action.")
+    d = _memory_body(await _json_body(request), *_MEMORY_ACTIONS[action])
+    from . import memory
+    if action == "promote":
+        def review(store):
+            return memory.promote(store, id, actor, d.get("note", ""))
+    else:
+        def review(store):
+            return getattr(memory, action)(store, id, actor, d["reason"])
+    return _response(await run_in_threadpool(run_store, review, write=True))
+
+
+async def memory_reuse_decision(request):
+    actor = _reviewer(request)
+    d = _memory_body(await _json_body(request), {"resource_id", "project_id", "decision", "note"}, set())
+    from . import memory_reuse
+    return _response(await run_in_threadpool(
+        run_store, lambda store: memory_reuse.decide_reuse(
+            store, d["resource_id"], d["project_id"], actor, d["decision"], d["note"]), write=True), 201)
+
+
 async def domain_error(request, exc):
     if isinstance(exc, HTTPException):
         return _response({"error": exc.detail}, exc.status_code)
     if isinstance(exc, HostedStorageError):
         return _response({"error": "Lab storage is unavailable. Refresh the order before retrying."}, 503)
-    status = 404 if isinstance(exc, NotFound) else 409 if isinstance(exc, WorkOrderError) else 400
+    status = 404 if isinstance(exc, NotFound) else 403 if isinstance(exc, NotSteward) else 409 if isinstance(exc, WorkOrderError) else 400
     return _response({"error": str(exc)}, status)
 
 
@@ -750,7 +848,11 @@ reviewer_api = Starlette(routes=[
     Route("/api/b12", b12_catalog), Route("/api/b12/orders", b12_order, methods=["POST"]),
     Route("/api/b12/orders/{id}/readings", b12_readings, methods=["GET", "POST"]),
     Route("/api/b12/orders/{id}/readings/{reading_id}/run", b12_run, methods=["POST"]),
-], exception_handlers={cls: domain_error for cls in (HTTPException, ContextError, NotFound, WorkOrderError, HostedStorageError)})
+    Route("/api/memory/labs/{lab_id}", memory_lab), Route("/api/memory/labs/{lab_id}/queue", memory_lab),
+    Route("/api/memory/labs/{lab_id}/{entry}", memory_entry, methods=["POST"]),
+    Route("/api/memory/nodes/{id}", memory_node), Route("/api/memory/nodes/{id}/{action}", memory_review, methods=["POST"]),
+    Route("/api/memory/reuse", memory_reuse_decision, methods=["POST"]),
+], exception_handlers={cls: domain_error for cls in (HTTPException, ContextError, NotFound, NotSteward, WorkOrderError, HostedStorageError)})
 
 def research_access(api, origin):
     if not origin:

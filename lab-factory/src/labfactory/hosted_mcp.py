@@ -159,6 +159,11 @@ def _agent_server(run_store, agent_name: str, security: TransportSecuritySetting
         return draft_denied(worker) or await stored(
             lambda agent: agent.fail_procedure_draft(worker, work_order_id, token, error), write=True)
 
+    @server.tool()
+    async def get_lab_memory(lab_id: str, node_id: str = "", kind: str = "") -> dict:
+        """Read what this lab has learned: instruments, calibrations, protocols, runs and notes. Items marked verified: false have not been checked by a lab steward."""
+        return await stored(lambda agent: agent.get_lab_memory(lab_id, node_id, kind))
+
     reference_resources.register(server)
     return server
 

@@ -1,5 +1,5 @@
 // What a person needs to connect their own coding agent: MCP setup that matches
-// lab-factory/README.md, the four MCP tools with their docstrings from
+// lab-factory/README.md, the coding agent's MCP tools with their docstrings from
 // lab-factory/src/labfactory/mcp_server.py, and the work-order skill.
 import type { AgentSetup } from "../types.ts";
 
@@ -57,6 +57,7 @@ export const AGENT_SETUP: AgentSetup = {
     { name: "get_work_order_context", description: "Read pinned context, artifact format, and feedback from the previous reviewer." },
     { name: "claim_work_order", description: "Claim an open order and return its claim ID. Include untagged_artifact to preflight an untagged upload." },
     { name: "submit_artifact", description: "Submit with the claim ID captured before starting work. Reuse the ID on retries." },
+    { name: "get_lab_memory", description: "Read what this lab has learned: instruments, calibrations, protocols, runs and notes. Items marked verified: false have not been checked by a lab steward." },
   ],
   skill_md: SKILL_MD,
 };

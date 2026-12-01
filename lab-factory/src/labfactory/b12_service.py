@@ -189,4 +189,10 @@ def run_readings(store, order_id, reading_id, reviewer, submission):
         }
         db.execute("INSERT INTO b12_results(reading_id,work_order_id,submission,receipt) VALUES (?,?,?,?)",
                    (reading_id, order_id, submission, canonical_json(receipt)))
+        try:
+            from .memory_capture import on_run
+
+            on_run(store, "b12_result", str(reading_id), receipt)
+        except Exception:  # memory must never fail a run
+            pass
         return _get_reading(db, order_id, reading_id)["result"]
