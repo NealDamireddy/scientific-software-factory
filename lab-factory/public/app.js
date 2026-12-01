@@ -463,9 +463,8 @@ function showOrder(data, assay) {
   const honey = isHoneyOrder(order);
   const tabular = isTabularOrder(order);
   const back = element("div", undefined, "nav-back");
-  const link = element("a", tabular ? "← Analysis workspace" : honey ? "← Honey moisture" : brief ? "← Reference library" : assay ? "← B12 analysis" : "← Work orders");
-  link.href = tabular ? "#analysis" : honey ? "#honey" : brief ? "#references?" + new URLSearchParams({instrument: brief.instrument.id, q: brief.query}) :
-    assay ? "#b12" : "#orders";
+  const link = element("a", tabular ? "← Analysis workspace" : brief ? "← Reference library" : "← Work orders");
+  link.href = tabular ? "#analysis" : brief ? "#references?" + new URLSearchParams({instrument: brief.instrument.id, q: brief.query}) : "#orders";
   back.append(link);
   const statusLine = element("div", undefined, "order-title");
   statusLine.append(element("span", order.id), status(statuses[order.status], order.status));
@@ -515,13 +514,6 @@ function showOrder(data, assay) {
     const empty = panel("Submissions");
     empty.append(element("p", tabular ? (order.status === "open" ? "Queued for a coding worker. This page updates when the worker claims the order." : "The worker has claimed the order and is preparing a submission.") : order.status === "open"
       ? "This order is open for an agent to claim." : "Waiting for the claiming agent to submit an artifact.", "empty"));
-    if (assay || honey) {
-      const connect = element("a", "Connect a coding agent");
-      connect.href = "#agents";
-      const connection = element("div", undefined, "details-content");
-      connection.append(connect);
-      empty.append(connection);
-    }
     workspace.append(empty);
   }
   sorted.forEach((submission, i) => workspace.append(submissionView(order, submission, i === 0, brief)));
@@ -611,11 +603,6 @@ function showAnalysisOrders(data, tab) {
     ? "Open an order to review the agent’s calculation and its tests. Once you approve a submission, enter two simulated Hanna HI96800 readings to estimate grams of water per 100 grams of honey."
     : "Start a fresh review of the agent-written Python, or reopen an existing order. Each new example tests the source again before you approve it and calculate a concentration from simulated readings.";
   const description = element("p", intro, "assay-intro");
-  if (!honey) {
-    const archive = element("a", "View the recorded EVOLVE dilution experiment");
-    archive.href = "/evolve/b12/";
-    description.append(" ", archive, ".");
-  }
   workspace.replaceChildren(heading(honey ? "Honey moisture analysis" : "Vitamin B12 analysis", references, refreshButton(), create),
     description, list);
 }
@@ -907,11 +894,6 @@ function showReferenceLibrary(catalog, initial) {
       }
       results.append(element("p", data.overview, "findings-overview"));
       if (data.requirements) results.append(element("p", data.requirements, "findings-overview"));
-      if (data.instrument.id === honeyGuide.instrument && data.query.toLowerCase() === honeyGuide.q.toLowerCase()) {
-        const honey = element("a", "Open honey moisture analysis");
-        honey.href = "#honey";
-        results.append(honey);
-      }
       const selected = new Map();
       const bar = element("div", undefined, "selection-bar");
       const typeFilter = element("select");
