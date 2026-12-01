@@ -160,7 +160,8 @@ test("the agent page shows the MCP setup, the skill download and connected agent
   await expect(table.getByRole("columnheader", { name: "Tool" })).toBeVisible();
   await expect(table.getByRole("columnheader", { name: "What it does" })).toBeVisible();
   await expect(table.getByRole("cell", { name: "submit_artifact" })).toBeVisible();
-  await expect(table.getByRole("row")).toHaveCount(5);
+  await expect(table.getByRole("cell", { name: "get_lab_memory" })).toBeVisible();
+  await expect(table.getByRole("row")).toHaveCount(6);
 
   await page.getByRole("button", { name: "Copy Claude Code" }).click();
   await expect(page.getByText("Copied", { exact: true })).toBeVisible();
