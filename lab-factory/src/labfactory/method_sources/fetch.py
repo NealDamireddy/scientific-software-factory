@@ -10,6 +10,7 @@ import io
 import ipaddress
 import re
 import socket
+import time
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
@@ -43,16 +44,44 @@ def new_client() -> httpx.Client:
     return httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=False, headers={"User-Agent": USER_AGENT})
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _is_public(ip.ipv4_mapped)
+        if ip in _NAT64:
+            return _is_public(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    return ip.is_global and not ip.is_multicast
+
+
+def _split(url: str) -> tuple[httpx.URL, str]:
+    try:
+        parsed = httpx.URL(url)
+        host = parsed.raw_host.decode("ascii")
+    except (httpx.InvalidURL, UnicodeError) as exc:
+        raise FetchRefused("Invalid URL.") from exc
+    return parsed, host
+
+
+def _host_header(parsed: httpx.URL, host: str) -> str:
+    shown = f"[{host}]" if ":" in host else host
+    return f"{shown}:{parsed.port}" if parsed.port else shown
+
+
 def check_url(url: str, resolve=socket.getaddrinfo) -> list[str]:
     """Refuse non-https URLs and non-public addresses; return the checked addresses."""
     parts = urlsplit(url)
     if parts.scheme != "https":
         raise FetchRefused("Only https URLs are allowed.")
-    host = parts.hostname
+    if parts.username or parts.password or "@" in parts.netloc:
+        raise FetchRefused("URLs with credentials are not allowed.")
+    parsed, host = _split(url)
     if not host:
         raise FetchRefused("URL has no host.")
     try:
-        port = parts.port or 443
+        port = parsed.port or 443
         infos = resolve(host, port, type=socket.SOCK_STREAM)
     except (OSError, ValueError) as exc:
         raise FetchRefused(f"Could not resolve {host}.") from exc
@@ -65,7 +94,7 @@ def check_url(url: str, resolve=socket.getaddrinfo) -> list[str]:
             ip = ipaddress.ip_address(address.split("%")[0])
         except ValueError as exc:
             raise FetchRefused(f"Unusable address for {host}.") from exc
-        if not ip.is_global:
+        if not _is_public(ip):
             raise FetchRefused(f"{host} resolves to a non-public address.")
         checked.append(str(ip))
     return checked
@@ -73,19 +102,22 @@ def check_url(url: str, resolve=socket.getaddrinfo) -> list[str]:
 
 def fetch_url(client: httpx.Client, url: str, *, resolve=socket.getaddrinfo) -> Fetched:
     current = url
+    deadline = time.monotonic() + TIMEOUT_SECONDS
     for hop in range(MAX_REDIRECTS + 1):
+        if time.monotonic() > deadline:
+            raise FetchRefused("Fetch timed out.")
         pinned_ip = check_url(current, resolve)[0]
-        parts = urlsplit(current)
+        parsed, host = _split(current)
         # Connect to the address we checked (no second lookup); keep Host and TLS SNI/cert on the real name.
-        host_header = parts.hostname + (f":{parts.port}" if parts.port else "")
-        pinned_url = httpx.URL(current).copy_with(host=pinned_ip)
+        host_header = _host_header(parsed, host)
+        pinned_url = parsed.copy_with(host=pinned_ip)
         client.cookies.clear()
         try:
             with client.stream(
                 "GET",
                 pinned_url,
                 headers={"Host": host_header},
-                extensions={"sni_hostname": parts.hostname},
+                extensions={"sni_hostname": host},
                 follow_redirects=False,
             ) as response:
                 client.cookies.clear()
@@ -108,6 +140,8 @@ def fetch_url(client: httpx.Client, url: str, *, resolve=socket.getaddrinfo) -> 
                 body = bytearray()
                 for chunk in response.iter_bytes():
                     body.extend(chunk)
+                    if time.monotonic() > deadline:
+                        raise FetchRefused("Fetch timed out.")
                     if len(body) > MAX_BODY_BYTES:
                         raise FetchRefused("Source is larger than 5 MB.")
                 return Fetched(url=current, content_type=content_type, body=bytes(body))

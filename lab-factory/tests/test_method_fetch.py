@@ -252,3 +252,86 @@ def test_ipv6_literal_is_bracketed_in_pinned_url():
     f.fetch_url(client(handler), "https://v6.example/", resolve=resolver({"v6.example": "2606:4700:4700::1111"}))
     assert seen[0].url.host == "2606:4700:4700::1111"
     assert seen[0].headers["host"] == "v6.example"
+
+
+@pytest.mark.parametrize(
+    "ip", ["224.0.0.1", "239.255.255.250", "ff02::1", "ff0e::1", "64:ff9b::7f00:1", "64:ff9b::a00:5", "::ffff:10.0.0.5"]
+)
+def test_rejects_multicast_and_wrapped_private_addresses(ip):
+    with pytest.raises(f.FetchRefused):
+        f.check_url("https://x.example/", resolve=resolver({"x.example": ip}))
+
+
+def test_accepts_nat64_wrapped_public_address():
+    assert f.check_url("https://x.example/", resolve=resolver({"x.example": "64:ff9b::808:808"}))
+
+
+def test_rejects_userinfo():
+    with pytest.raises(f.FetchRefused):
+        f.check_url("https://user:pw@good.example/", resolve=resolver({}))
+    with pytest.raises(f.FetchRefused):
+        f.check_url("https://user@good.example/", resolve=resolver({}))
+
+
+def test_rejects_redirect_with_userinfo():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(302, headers={"location": "https://u:p@other.example/"})
+
+    with pytest.raises(f.FetchRefused):
+        f.fetch_url(client(handler), "https://good.example/", resolve=resolver({}))
+    assert len(seen) == 1 and "authorization" not in seen[0].headers
+
+
+def test_overall_deadline_applies_between_chunks(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(f.time, "monotonic", lambda: now[0])
+
+    class Slow(httpx.SyncByteStream):
+        def __iter__(self):
+            for _ in range(5):
+                now[0] += 4.0
+                yield b"a"
+
+    def handler(request):
+        return httpx.Response(200, headers={"content-type": "text/plain"}, stream=Slow())
+
+    with pytest.raises(f.FetchRefused):
+        f.fetch_url(client(handler), "https://good.example/", resolve=resolver({}))
+
+
+def test_overall_deadline_applies_between_hops(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(f.time, "monotonic", lambda: now[0])
+
+    def handler(request):
+        now[0] += 11.0
+        return httpx.Response(302, headers={"location": "/next"})
+
+    with pytest.raises(f.FetchRefused, match="timed out"):
+        f.fetch_url(client(handler), "https://good.example/", resolve=resolver({}))
+
+
+def test_internationalized_host_uses_idna_form():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return ok()
+
+    f.fetch_url(client(handler), "https://b\u00fccher.example/", resolve=resolver({}))
+    assert seen[0].headers["host"] == "xn--bcher-kva.example"
+    assert seen[0].extensions["sni_hostname"] == "xn--bcher-kva.example"
+
+
+def test_ipv6_literal_host_header_is_bracketed():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return ok()
+
+    f.fetch_url(client(handler), "https://[2606:4700:4700::1111]:8443/", resolve=resolver({}, "2606:4700:4700::1111"))
+    assert seen[0].headers["host"] == "[2606:4700:4700::1111]:8443"
