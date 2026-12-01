@@ -156,7 +156,7 @@ button {
 .ws-navitem kbd {
   margin-left: auto;
   font: 550 12px var(--ui-font);
-  color: #9697a0;
+  color: var(--subtle);
   white-space: nowrap;
 }
 .ws-projects {
@@ -323,7 +323,7 @@ button {
   background: transparent;
 }
 .ws-composer textarea::placeholder {
-  color: #93949d;
+  color: var(--subtle);
   opacity: 1;
   font-weight: 470;
 }
@@ -406,7 +406,7 @@ button {
   justify-content: space-between;
   gap: 9px;
   padding: 14px 5px 0 4px;
-  color: #90919a;
+  color: var(--subtle);
   font-size: 14px;
   font-weight: 480;
   letter-spacing: -0.038em;
