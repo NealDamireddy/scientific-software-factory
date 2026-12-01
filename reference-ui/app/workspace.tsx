@@ -849,9 +849,11 @@ export default function Workspace() {
           />
         ) : section === "home" ? (
           <div className="ws-home">
-            {addingWork && <button className="ws-back" onClick={() => go(routeFor("project", item) + "/" + experimentId)}>
-              <ArrowLeft size={15}/> {currentExperiment?.title || "Back to experiment"}
-            </button>}
+            {scopedComposer && <Breadcrumb crumbs={[
+              { label: selected?.title || "Project", onClick: () => go(routeFor("project", item)) },
+              ...(addingWork ? [{ label: currentExperiment?.title || "Experiment", onClick: () => go(routeFor("project", item) + "/" + experimentId) }] : []),
+              { label: addingWork ? "Add work" : "New experiment" },
+            ]} />}
             <h1>{addingWork ? "What would you like to do next?" : "What are you investigating?"}</h1>
             <div
               className={"ws-composer " + (composerError ? "has-error" : "")}
@@ -996,7 +998,7 @@ export default function Workspace() {
               <div className="ws-sectionhead"><h2>Experiments</h2></div>
             </div>}
             {project && registeredProjectId && <ProjectInvestigations
-              key={project} projectId={registeredProjectId} active={experimentId}
+              key={project} projectId={registeredProjectId} projectTitle={projectTitle} active={experimentId}
               simulatedExperiments={projectExperiments.length ? projectExperiments.map(row) : undefined}
               onChange={directory.refresh}
               onAddWork={id => compose(project, id)}
@@ -1130,27 +1132,19 @@ export default function Workspace() {
           </div>
         ) : section === "instrument" && instrument ? (
           <div className="ws-page">
-            <button className="ws-back" onClick={() => go("instruments")}>
-              <ArrowLeft size={15} />
-              Instruments
-            </button>
-            <div className="ws-pagehead">
-              <div>
-                <div className="ws-eyebrow">Instrument profile</div>
-                <h1>{instrument.name}</h1>
-              </div>
-              {instrument.id === demoInstrument.id && (
+            <PageHeader
+              crumbs={[{ label: "Instruments", onClick: () => go("instruments") }]}
+              title={instrument.name}
+              description={instrument.id === demoInstrument.id
+                ? "Simulated absorbance measurements for time courses and concentration analysis."
+                : "Workspace inventory record. Experiment simulation is available for the demo UV–Vis spectrometer."}
+              actions={instrument.id === demoInstrument.id && (
                 <button className="ws-button primary" onClick={() => compose()}>
                   <Plus size={16} />
                   New experiment
                 </button>
               )}
-            </div>
-            <p className="ws-lede">
-              {instrument.id === demoInstrument.id
-                ? "Simulated absorbance measurements for time courses and concentration analysis."
-                : "Workspace inventory record. Experiment simulation is available for the demo UV–Vis spectrometer."}
-            </p>
+            />
             <dl className="ws-definitions">
               <div>
                 <dt>Instrument status</dt>
@@ -1248,15 +1242,12 @@ export default function Workspace() {
           </div>
         ) : section === "article" && article ? (
           <article className="ws-page ws-article">
-            <button className="ws-back" onClick={() => go("knowledge")}>
-              <ArrowLeft size={15} />
-              Lab knowledge
-            </button>
-            <div className="ws-eyebrow">{article.category}</div>
-            <h1>{article.title}</h1>
-            {article.description && (
-              <p className="ws-lede">{article.description}</p>
-            )}
+            <PageHeader
+              crumbs={[{ label: "Lab knowledge", onClick: () => go("knowledge") }]}
+              title={article.title}
+              meta={article.category}
+              description={article.description || undefined}
+            />
             <div className="ws-articlemeta">
               <FileText size={15} />
               {sampleArticles.includes(article)

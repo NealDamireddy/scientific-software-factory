@@ -35,3 +35,58 @@ test("long experiment titles wrap on a phone", async ({page}) => {
   await expect(page.getByRole("heading", {level: 1, name: "Vitamin B12 concentration"})).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+const breadcrumb = page => page.getByRole("navigation", {name: "Breadcrumb"});
+
+test("instrument and article pages crumb back to their list", async ({page}) => {
+  await page.goto("/#instruments");
+  await page.getByRole("button", {name: /UV–Vis spectrometer/}).click();
+  await expect(breadcrumb(page).getByRole("button")).toHaveText(["Instruments"]);
+  await breadcrumb(page).getByRole("button", {name: "Instruments"}).click();
+  await expect(page).toHaveURL(/#instruments$/);
+
+  await page.goto("/#knowledge");
+  await page.getByRole("button", {name: /Reading an absorbance time course/}).click();
+  await expect(breadcrumb(page).getByRole("button")).toHaveText(["Lab knowledge"]);
+  await breadcrumb(page).getByRole("button", {name: "Lab knowledge"}).click();
+  await expect(page).toHaveURL(/#knowledge$/);
+});
+
+test("workflow detail pages crumb back to their list", async ({page}) => {
+  for (const [kind, label] of [["analysis-apps", "Analysis apps"], ["procedures", "Procedures"]]) {
+    await page.goto(`/#${kind}/MISSING-1`);
+    await expect(breadcrumb(page).getByRole("button")).toHaveText([label]);
+    await expect(page.getByRole("button", {name: /^Back to/})).toHaveCount(0);
+    await breadcrumb(page).getByRole("button", {name: label}).click();
+    await expect(page).toHaveURL(new RegExp(`#${kind}$`));
+  }
+});
+
+async function createProject(page, baseURL, title) {
+  const response = await page.request.post("/api/research-projects", {headers: {Origin: baseURL}, data: {title}});
+  await expect(response).toBeOK();
+  return (await response.json()).id;
+}
+
+test("scoped composer keeps its project crumb before the prompt", async ({page, baseURL}) => {
+  const title = "Header crumb " + Date.now();
+  const id = await createProject(page, baseURL, title);
+  await page.goto("/#home/" + encodeURIComponent("lab:" + id));
+  await expect(breadcrumb(page).getByRole("button")).toHaveText([title]);
+  await expect(breadcrumb(page).locator('[aria-current="page"]')).toHaveText("New experiment");
+  const crumbFirst = await page.evaluate(() => {
+    const crumb = document.querySelector('nav[aria-label="Breadcrumb"] button');
+    const prompt = document.querySelector('textarea[aria-label="Research objective"]');
+    return !!(crumb && prompt && crumb.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  expect(crumbFirst).toBe(true);
+});
+
+test("long project names do not widen the page", async ({page, baseURL}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  const title = "Spectroscopic characterisation of cobalamin degradation ".repeat(2).trim() + " " + Date.now();
+  const id = await createProject(page, baseURL, title);
+  await page.goto("/#home/" + encodeURIComponent("lab:" + id));
+  await expect(breadcrumb(page).getByRole("button")).toHaveText([title]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
