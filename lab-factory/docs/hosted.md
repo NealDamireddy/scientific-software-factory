@@ -58,6 +58,14 @@ A private Vercel Blob store can hold the SQLite snapshot, capped at 8 MiB. Each 
 
 Remote artifacts are limited to 128 KiB of compact UTF-8 JSON, 256 steps, 256 settings per action and 256 characters per instrument ID or command. Reviewer JSON imports are limited to 1 MiB per request.
 
+Lab memory starts empty on a hosted database. A request never replays history into it, because on Turso each statement is a round trip and an existing database could need more time than one request has. After the first deploy that includes lab memory, build it from existing releases, rejections and runs once, from a machine with the same storage variables set:
+
+```bash
+TURSO_DATABASE_URL=… TURSO_AUTH_TOKEN=… uv run --locked labfactory memory backfill --hosted
+```
+
+Use `BLOB_READ_WRITE_TOKEN=…` instead for a Blob store. The command prints how many rows it replayed and skipped; running it again changes nothing.
+
 ## Production configuration
 
 Link the project directory to the intended Vercel project. For a private Blob snapshot or Blob-backed uploads, connect a private Blob store to Production so the integration supplies `BLOB_READ_WRITE_TOKEN`. Set the origin and identity variables below, then redeploy.

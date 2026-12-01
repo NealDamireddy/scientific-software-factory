@@ -86,7 +86,8 @@ def _memory_parser(groups) -> None:
     reuse = command("reuse", "resource", "project", note=dict(required=True), by=True)
     reuse.add_argument("decision", choices=("allow", "deny"))
     command("import", "lab", "file", vendor=dict(), instrument=dict(), by=True)
-    command("backfill")
+    command("backfill", hosted=dict(action="store_true",
+                                    help="backfill the hosted database configured in the environment, not --db"))
     command("demo")
 
 
@@ -263,6 +264,15 @@ def main(argv: list[str] | None = None) -> int:
             from .mcp_server import build_server
 
             build_server(args.db).run(transport="stdio")
+        elif args.group == "memory" and args.command == "backfill" and args.hosted:
+            from .hosted_storage import HostedStorageError, run_store
+            from .memory_capture import backfill
+
+            try:
+                print(json.dumps(run_store(backfill, write=True), indent=2, sort_keys=True))
+            except HostedStorageError as exc:
+                print(f"error: {_one_line(str(exc))}", file=sys.stderr)
+                return 1
         else:
             with Store(args.db) as store:
                 _operate(args, store)

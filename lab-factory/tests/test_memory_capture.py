@@ -385,3 +385,40 @@ def test_backfill_skips_rows_that_fail(orders, store, monkeypatch):
     with _legacy_reopen(store) as reopened:
         counts = memory_capture.backfill(reopened)
         assert counts["releases"] == 0 and counts["skipped"] >= 1 and counts["runs"] == 1
+
+
+def _drop_memory(store):
+    path = store.connection.execute("PRAGMA database_list").fetchone()["file"]
+    db = store.connection
+    db.execute("PRAGMA foreign_keys = OFF")
+    for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'memory_%'").fetchall():
+        db.execute(f"DROP TABLE {name}")
+    db.commit()
+    return path
+
+
+def test_a_hosted_request_creates_memory_tables_without_replaying_history(orders, store, monkeypatch):
+    from labfactory.hosted_storage import run_store
+    _history(store)
+    monkeypatch.setenv("LABFACTORY_LOCAL_DB", _drop_memory(store))
+    nodes = run_store(lambda s: s.connection.execute("SELECT COUNT(*) FROM memory_nodes").fetchone()[0], write=True)
+    assert nodes == 0
+
+
+def test_the_cli_backfills_a_hosted_database_once(orders, store, monkeypatch, capsys):
+    from labfactory import memory_capture
+    from labfactory.cli import main
+    from labfactory.hosted_storage import run_store
+    _history(store)
+    monkeypatch.setenv("LABFACTORY_LOCAL_DB", _drop_memory(store))
+    run_store(lambda s: None, write=True)  # A request after deploy creates the empty tables.
+
+    def broken(store, *args):
+        with store.transaction():  # A failure inside a joined hosted transaction.
+            raise AttributeError("legacy row")
+    monkeypatch.setattr(memory_capture, "on_release", broken)
+    assert main(["memory", "backfill", "--hosted"]) == 0
+    counts = json.loads(capsys.readouterr().out)
+    assert counts["skipped"] >= 1 and counts["runs"] == 1
+    runs = "SELECT COUNT(*) FROM memory_nodes WHERE kind='run'"
+    assert run_store(lambda s: s.connection.execute(runs).fetchone()[0]) == 1

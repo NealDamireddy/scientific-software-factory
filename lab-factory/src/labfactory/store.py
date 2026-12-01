@@ -322,6 +322,9 @@ class Store:
     storage_errors = (sqlite3.Error,)
     omit_optional_writes = False
     attempted_optional_write = False
+    # Replay history into lab memory when its tables are first created. A local
+    # file does this in milliseconds; hosted stores turn it off (see _RequestStore).
+    backfill_memory_on_open = True
 
     def include_optional_write(self) -> bool:
         """Register an optional write that a capacity-limited snapshot may omit on replay."""
@@ -373,7 +376,7 @@ class Store:
                 if "research_experiment_requests" not in existing:
                     from .research_experiments import migrate_requests
                     migrate_requests(connection)
-                if "memory_nodes" not in existing:
+                if "memory_nodes" not in existing and self.backfill_memory_on_open:
                     from .memory_capture import backfill
                     backfill(self)
                 if legacy_orders and connection.execute("PRAGMA foreign_key_check").fetchone():
@@ -438,6 +441,26 @@ class Store:
         self.connection.execute("BEGIN")
         with self.connection:
             yield self.connection
+
+    @contextmanager
+    def savepoint(self, name: str) -> Iterator[sqlite3.Connection]:
+        """Inside an open transaction, undo only this block's writes if it raises.
+
+        A hosted request marks itself rollback-only when a joined transaction
+        fails. The savepoint has already undone this block, so that mark is
+        cleared and the rest of the transaction can still commit.
+        """
+        rollback_only = getattr(self, "_rollback_only", False)
+        self.connection.execute(f"SAVEPOINT {name}")
+        try:
+            yield self.connection
+        except BaseException:
+            self.connection.execute(f"ROLLBACK TO {name}")
+            if hasattr(self, "_rollback_only"):
+                self._rollback_only = rollback_only
+            raise
+        finally:
+            self.connection.execute(f"RELEASE {name}")
 
     def _append_revision(self, kind: str, record_id: str, data: dict) -> Revision:
         latest = self.connection.execute(

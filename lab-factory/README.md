@@ -165,7 +165,7 @@ uv run --locked labfactory --db "$mdb" memory promote NODE_ID --by "Demo PI"
 uv run --locked labfactory --db "$mdb" memory dismiss NODE_ID --reason "Duplicate" --by "Demo PI"
 ```
 
-`calibration.json` holds `performed_at`, `performed_by` and a `curve` object, with optional `valid_range` (`min`, `max`, `unit`) and `standard` (`name`, `lot`, `expires`). A steward's `promote` also makes a verified calibration the instrument's current one. Use `memory node NODE_ID` to see a record and its links, `memory convention` for lab conventions, `memory retire` to retire verified memory, `memory reuse RESOURCE PROJECT allow|deny --note TEXT --by NAME` to record a steward's reuse decision, and `memory backfill` to build memory from orders that existed before the feature. Run `labfactory memory COMMAND --help` for options.
+`calibration.json` holds `performed_at`, `performed_by` and a `curve` object, with optional `valid_range` (`min`, `max`, `unit`) and `standard` (`name`, `lot`, `expires`). A steward's `promote` also makes a verified calibration the instrument's current one. Use `memory node NODE_ID` to see a record and its links, `memory convention` for lab conventions, `memory retire` to retire verified memory, `memory reuse RESOURCE PROJECT allow|deny --note TEXT --by NAME` to record a steward's reuse decision, and `memory backfill` to build memory from orders that existed before the feature (a local database does this by itself when first opened; for a hosted database run `memory backfill --hosted` once, see [hosted notes](docs/hosted.md#storage)). Run `labfactory memory COMMAND --help` for options.
 
 ### Import instrument files
 

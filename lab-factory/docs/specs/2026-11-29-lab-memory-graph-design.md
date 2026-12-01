@@ -115,7 +115,7 @@ The builder may adjust names and normalize differently, as long as the append-on
 - `WorkOrders.reject` creates an observed correction note `about` the protocol node, carrying the reason.
 - The B12, tabular and honey run paths create a run node from the receipt. The existing B12 `CALIBRATION` constant is seeded as an observed calibration node so B12 runs link to it.
 - Procedure supersession creates a `supersedes` edge.
-- Backfill: on upgrade, a one-time pass builds nodes from existing released orders, rejections and receipts, so current databases start with memory.
+- Backfill: on upgrade, a one-time pass builds nodes from existing released orders, rejections and receipts, so current databases start with memory. A local database runs it when first opened; a hosted database never runs it inside a request, and an operator runs `labfactory memory backfill --hosted` once.
 
 ### Reuse
 

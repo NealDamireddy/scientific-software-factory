@@ -74,6 +74,10 @@ class _HttpSession(Session):
 
 class _RequestStore(Store):
     storage_errors = (*Store.storage_errors, turso.Error, HostedStorageError)
+    # On Turso every statement is a round trip, so replaying history could
+    # outlast the request limit and then restart on every request. Operators
+    # run `labfactory memory backfill --hosted` once instead.
+    backfill_memory_on_open = False
 
     def __init__(self, connection):
         self._after_commit = []
