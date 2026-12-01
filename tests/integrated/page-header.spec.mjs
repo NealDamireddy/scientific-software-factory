@@ -74,6 +74,16 @@ test("seeded experiment uses the shared header", async ({page}) => {
   await expect(page.getByRole("heading", {level: 1, name: "B12 quantification"})).toBeVisible();
 });
 
+test("short crumbs are not truncated", async ({page}) => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({width, height: 900});
+    await page.goto("/#experiment/vitamin-b12-concentration");
+    const crumb = breadcrumb(page).getByRole("button", {name: "B12 quantification"});
+    await expect(crumb).toBeVisible();
+    expect(await crumb.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  }
+});
+
 async function createProject(page, baseURL, title) {
   const response = await page.request.post("/api/research-projects", {headers: {Origin: baseURL}, data: {title}});
   await expect(response).toBeOK();

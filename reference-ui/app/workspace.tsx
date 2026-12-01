@@ -10,7 +10,6 @@ import {
 import {
   AlignLeft,
   ArrowDownRight,
-  ArrowLeft,
   ArrowRight,
   ArrowUp,
   ArrowUpRight,
@@ -631,22 +630,6 @@ export default function Workspace() {
       <FlaskConical/><span className="ws-row-copy"><strong>{i.title}</strong>
         <small>{registered.find(p => p.id === i.project_id)?.title || i.project_id}</small></span><ChevronRight/>
     </button>;
-  const headerName: Record<string, string> = {
-    ...labViews,
-    connectors: "Connectors",
-    skills: "Skills",
-    "analysis-apps": "Analysis apps",
-    "stage-plots": "Stage drift plots",
-    procedures: "Procedures",
-    home: "Overview",
-    experiments: "All experiments",
-    project: "Projects",
-    experiment: "Experiment",
-    instruments: "Instruments",
-    instrument: "Instruments",
-    knowledge: "Lab knowledge",
-    article: "Lab knowledge",
-  };
   const results = [
     ...Object.entries(labViews).filter(([to]) => to !== "order").map(([to,label]) => ({label, group:"Lab", to})),
     { label: "Connectors", group: "Workspace", to: "connectors" },

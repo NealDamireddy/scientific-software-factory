@@ -141,8 +141,7 @@ button {
 .ws-account:hover,
 .ws-iconbutton:hover,
 .ws-selector:hover,
-.ws-sectionhead button:hover,
-.ws-back:hover {
+.ws-sectionhead button:hover {
   background: var(--hover);
 }
 .ws-navitem.is-active {
@@ -540,7 +539,6 @@ button {
   line-height: 1.1;
   margin: 2.9px 0 9px;
 }
-.ws-pagehead,
 .ws-toolbar,
 .ws-actions {
   display: flex;
@@ -548,19 +546,11 @@ button {
   justify-content: space-between;
   gap: 12px;
 }
-.ws-pagehead {
-  margin-bottom: 20px;
-  flex-wrap: wrap;
-}
-.ws-eyebrow,
 .ws-drop-label {
   font-size: 12px;
   font-weight: 550;
   color: var(--subtle);
   letter-spacing: -0.015em;
-}
-.ws-eyebrow {
-  margin-bottom: 8px;
 }
 .ws-lede,
 .ws-dialog p,
@@ -656,16 +646,6 @@ button {
 .ws-resourceicon svg {
   width: 19px;
   height: 19px;
-}
-.ws-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 6px;
-  margin: 0 0 19px -6px;
-  border-radius: 4px;
-  color: var(--muted);
-  font-size: 12px;
 }
 .ws-definitions {
   margin: 0 0 25px;
@@ -1041,9 +1021,6 @@ button {
   .ws-page {
     padding-top: 38px;
   }
-  .ws-pagehead {
-    margin-bottom: 17px;
-  }
   .ws-page h1 {
     font-size: 34px;
   }
@@ -1123,9 +1100,6 @@ button {
     left: auto;
     right: 0;
   }
-  .ws-pagehead {
-    align-items: start;
-  }
   .ws-toolbar {
     flex-wrap: wrap;
     gap: 8px;
@@ -1180,23 +1154,6 @@ button {
 .ws-agent-context p {
   margin: 4px 0 10px;
 }
-
-.ws-crumbs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 12px;
-  letter-spacing: normal;
-}
-.ws-crumbs button {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  text-align: left;
-}
-.ws-crumbs button:hover { text-decoration: underline; }
-.ws-crumbs svg, .ws-crumbs span { flex: none; color: var(--muted); }
 .ws-dialog .ws-field + .ws-field { margin-top: 12px; }
 .ws-field select, .ws-field textarea {
   width: 100%;
@@ -1230,7 +1187,7 @@ button {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  margin: 0;
+  margin: 0 0 0 -4px;
   padding: 0;
   list-style: none;
   font-size: 13px;
@@ -1254,7 +1211,6 @@ button {
   min-height: 24px;
   max-width: 100%;
   padding: 2px 4px;
-  margin-left: -4px;
   border-radius: 4px;
   color: var(--muted);
   text-align: left;
