@@ -115,3 +115,27 @@ def test_connector_requests_use_connector_timeout():
     europepmc.fetch(client(handler), "PMC13661006")
     europepmc.search(client(handler), "x")
     assert seen and all(t == {"connect": 30.0, "read": 30.0, "write": 30.0, "pool": 30.0} for t in seen)
+
+
+def test_europepmc_titles_keep_inline_markup_text():
+    xml = (b'<article><front><article-meta><title-group><article-title>Effect of <italic>E. coli</italic> on growth'
+           b'</article-title></title-group></article-meta></front><body>'
+           b'<sec><title><italic>In vitro</italic> procedure</title><p>Incubate at 37 C.</p></sec>'
+           b'<sec><title>Results</title><p>Skipped.</p></sec></body></article>')
+    source = europepmc.fetch(client(lambda r: httpx.Response(200, content=xml)), "PMC1")
+    assert source.title == "Effect of E. coli on growth"
+    assert "Incubate at 37 C." in source.text and "Skipped." not in source.text
+
+
+def test_protocolsio_fetch_strips_markup(monkeypatch):
+    monkeypatch.setenv("LABFACTORY_PROTOCOLSIO_TOKEN", "tok")
+    body = {"payload": {"title": "T &amp; Co", "description": "<p>Mix <b>well</b> &amp; wait.</p><p>Keep at pH &lt; 7.</p>",
+                        "materials_text": "- <i>Tris</i> buffer\n- Water",
+                        "steps": [{"step": "<p>Add <a href='x'>reagent</a>&nbsp;A.</p><ul><li>Vortex</li></ul>"}]}}
+    source = protocolsio.fetch(client(lambda r: httpx.Response(200, json=body)), "1")
+    assert "<" not in source.text.replace("pH < 7", "")
+    lines = source.text.splitlines()
+    assert lines[0] == "T & Co"
+    assert "Mix well & wait." in lines and "Keep at pH < 7." in lines
+    assert "- Tris buffer" in lines and "- Water" in lines
+    assert lines[-1] == "1. Add reagent A. Vortex"

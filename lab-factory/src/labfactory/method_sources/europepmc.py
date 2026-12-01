@@ -79,7 +79,7 @@ def fetch(client: httpx.Client, candidate_id: str) -> SourceText:
     if b"<!DOCTYPE" in body or b"<!ENTITY" in body:
         raise ValueError("Refusing XML with a DTD")
     root = ET.fromstring(body)
-    title = _squash("".join(root.findtext(".//article-meta/title-group/article-title") or "")) or candidate_id
+    title = _squash(_text_of(root.find(".//article-meta/title-group/article-title"))) or candidate_id
     lines = [title]
     for abstract in root.iterfind(".//article-meta/abstract"):
         lines.extend(_paragraphs(abstract))
@@ -99,10 +99,15 @@ def fetch(client: httpx.Client, candidate_id: str) -> SourceText:
     )
 
 
+def _text_of(element: ET.Element | None) -> str:
+    """All text inside an element, including inline children such as <italic>."""
+    return "".join(element.itertext()) if element is not None else ""
+
+
 def _is_method_section(sec: ET.Element) -> bool:
     if "method" in (sec.get("sec-type") or "").lower():
         return True
-    return bool(_METHOD_TITLE.search(_squash(sec.findtext("title") or "")))
+    return bool(_METHOD_TITLE.search(_squash(_text_of(sec.find("title")))))
 
 
 def _method_sections(parent: ET.Element):

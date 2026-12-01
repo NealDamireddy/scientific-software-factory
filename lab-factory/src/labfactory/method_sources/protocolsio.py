@@ -9,6 +9,7 @@ materials_text, steps[].step). The docs show no licence field, so one is used on
 
 from __future__ import annotations
 
+import html
 import os
 import re
 from datetime import datetime, timezone
@@ -22,6 +23,8 @@ NAME = "protocolsio"
 KIND = "note"
 BASE = "https://www.protocols.io/api"
 _TAG = re.compile(r"<[^>]+>")
+_BLOCK_END = re.compile(r"(?i)<br\s*/?>|</(?:p|li|div|h[1-6]|tr)>")
+_MARKUP = re.compile(r"</?[A-Za-z][^>]*>")
 _SNIPPET_CHARS = 300
 
 
@@ -30,7 +33,14 @@ def _headers() -> dict[str, str]:
 
 
 def _squash(text: object) -> str:
-    return " ".join(_TAG.sub(" ", str(text or "")).split())
+    return " ".join(html.unescape(_TAG.sub(" ", str(text or ""))).split())
+
+
+def _plain_lines(text: object) -> list[str]:
+    """Strip HTML tags and entities, keeping line breaks and markdown list markers."""
+    raw = _MARKUP.sub("", _BLOCK_END.sub("\n", str(text or "")))
+    lines = (" ".join(line.split()) for line in html.unescape(raw).splitlines())
+    return [line for line in lines if line]
 
 
 def _licence(obj: dict) -> str | None:
@@ -76,15 +86,15 @@ def fetch(client: httpx.Client, candidate_id: str) -> SourceText:
     title = _squash(protocol.get("title")) or f"protocols.io {candidate_id}"
     lines = [title]
     for heading, field in (("Description", "description"), ("Materials", "materials_text")):
-        value = str(protocol.get(field) or "").strip()
+        value = _plain_lines(protocol.get(field))
         if value:
-            lines += [f"{heading}:", value]
+            lines += [f"{heading}:", *value]
     number = 0
     for step in protocol.get("steps") or []:
-        value = str(step.get("step") or "").strip()
+        value = " ".join(_plain_lines(step.get("step")))
         if value:
             number += 1
-            lines.append(f"{number}. {' '.join(value.split())}")
+            lines.append(f"{number}. {value}")
     text = extract_text("text/plain", "\n".join(lines).encode("utf-8"))
     return SourceText(
         connector=NAME,
