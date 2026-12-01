@@ -1,3 +1,5 @@
+import type { AuthorState } from "./draft-status";
+
 export const apiUrl = (path: string) => "/api/" + path;
 
 export async function researchRequest<T>(
@@ -19,18 +21,8 @@ export async function researchRequest<T>(
     );
   }
   const data = await response.json();
-  if (response.status === 202 && data.state === "drafting") {
-    throw new Error(
-      `Draft ${data.order.id} is being prepared. Retry with the same inputs to check its progress.`,
-    );
-  }
   if (!response.ok) {
-    const pending = data.order_id
-      ? ` Draft ${data.order_id} is saved. Retry with the same inputs to resume.`
-      : "";
-    throw new Error(
-      (data.error || `Request failed (HTTP ${response.status}).`) + pending,
-    );
+    throw new Error(data.error || `Request failed (HTTP ${response.status}).`);
   }
   return data;
 }
@@ -79,6 +71,9 @@ export type Procedure = {
     experiment_revision: number;
   };
   state: string;
+  author?: AuthorState;
+  worker_connected?: boolean | null;
+  drafted_by?: string | null;
   question: string | null;
   question_step: number | null;
   previous_order: string | null;
@@ -86,4 +81,5 @@ export type Procedure = {
   submission: { number: number; artifact: { steps?: ProcedureStep[] } } | null;
   documents: { id: string; title: string; kind: string }[];
   sources: Passage[];
+  suggested_sources?: { id: string; title: string; locator: string }[];
 };

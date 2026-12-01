@@ -6,7 +6,8 @@ import re
 from uuid import UUID
 
 from . import (analysis_context, analysis_requests, briefing, experiment_catalog, first_draft, memory_reuse,
-               procedure_drafts, research_experiments, tabular_service)
+               procedure_drafts, research_experiments, source_drafter, tabular_service)
+from . import library as texts
 from .context import ContextError, Experiment, Lab, canonical_digest, canonical_json, to_dict
 from .store import NotFound
 from .artifacts import render_artifact
@@ -159,23 +160,36 @@ def resources(store, project, *, include_history=False):
     db = store.connection
     args = (project, project)
     result = []
+    # The first two placeholders are the draft attempt limit in the status and author_state CASEs; the rest are
+    # the project members.
     for r in db.execute(f"""
         SELECT o.id, o.objective,
                CASE WHEN d.work_order_id IS NOT NULL THEN 'superseded'
+                    WHEN a.work_order_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM submissions WHERE work_order_id=o.id) AND COALESCE(
+                        (SELECT attempts FROM procedure_author_failures f WHERE f.work_order_id=o.id), 0) >= ?
+                        THEN 'failed'
                     WHEN o.status='in_progress' AND (
                         SELECT json_extract(latest.artifact,'$.needs_input') FROM submissions latest
                         WHERE latest.work_order_id=o.id ORDER BY latest.number DESC LIMIT 1
                     ) IS NOT NULL THEN 'needs_input'
                     ELSE o.status END AS status,
+               CASE WHEN a.work_order_id IS NULL OR EXISTS (SELECT 1 FROM submissions WHERE work_order_id=o.id)
+                        THEN NULL
+                    WHEN j.token IS NOT NULL AND j.expires >= unixepoch() THEN 'running'
+                    WHEN COALESCE((SELECT attempts FROM procedure_author_failures f WHERE f.work_order_id=o.id), 0) < ?
+                        THEN 'queued'
+                    END AS author_state,
                o.released_submission, s.artifact_digest,
                a.work_order_id AS automatic, d.work_order_id AS next_order FROM work_orders o
         LEFT JOIN automatic_procedures a ON a.work_order_id=o.id
+        LEFT JOIN procedure_author_jobs j ON j.work_order_id=a.work_order_id
         LEFT JOIN procedure_drafts d ON d.previous_order=o.id
         LEFT JOIN submissions s ON s.work_order_id=o.id AND s.number=o.released_submission
         WHERE o.kind='procedure' AND o.experiment_id IN {_MEMBERS}
-        ORDER BY o.rowid DESC""", args):
+        ORDER BY o.rowid DESC""", (source_drafter.MAX_ATTEMPTS, source_drafter.MAX_ATTEMPTS, *args)):
         result.append(dict(kind="procedure", id=r["id"], title=r["objective"], status=r["status"],
-                           automatic=bool(r["automatic"]), submission=r["released_submission"], digest=r["artifact_digest"],
+                           author_state=r["author_state"], automatic=bool(r["automatic"]),
+                           submission=r["released_submission"], digest=r["artifact_digest"],
                            **({"next_order": r["next_order"]} if r["next_order"] else {})))
     for r in db.execute(f"""
         SELECT id,objective,status,artifact_digest,json_extract(contexts,'$[0].dataset.columns') AS columns,
@@ -232,6 +246,30 @@ _STOP = set("""the a an i we my our this that it of for in on and or to at with 
 
 def _terms(text):
     return {w.removesuffix("s") for w in re.findall(r"[^\W_]+", text.casefold()) if w not in _STOP and len(w) > 1}
+
+
+def _library_entries(store, lab_id, brief, objective, taken=frozenset()):
+    """Entries to pin: visible text for the matched catalog findings, then the lab's own contributed titles."""
+    try:
+        ids = [row["id"] for row in ((brief or {}).get("reference_library") or {}).get("findings", [])]
+        catalog = texts.visible(store, lab_id, ids)
+        entries = [catalog[i] for i in ids if i in catalog]
+        wanted = _terms(objective)
+        ranked = sorted(((len(wanted & _terms(e["title"])), e) for e in texts.visible(store, lab_id).values()
+                         if e["source_id"].startswith("contributed-")), key=lambda p: (-p[0], p[1]["title"]))
+        entries += [e for count, e in ranked if count >= 2][:3]
+        chosen, size = [], 0
+        for entry in entries:
+            # A document id the project already holds is skipped at resolution, so it must not be claimed.
+            if entry["document_id"] in taken or size + entry["bytes"] > texts.MAX_PINNED_BYTES:
+                continue
+            chosen.append(entry)
+            size += entry["bytes"]
+        return chosen[:texts.MAX_PINNED]
+    except Exception:
+        if not store.connection.in_transaction:
+            raise  # A failed read that ended the transaction must not be hidden.
+        return []
 
 
 def intent(text):
@@ -540,17 +578,27 @@ def resolve(store, actor, data):
                 lab, _ = store.lab_for_experiment(root)
                 labels = [f"{i.name} {i.model}" for i in lab.instruments if i.id in root.instrument_ids]
                 brief = briefing.build("procedure", skills, objective, labels)
+                entries = _library_entries(store, lab.id, brief, objective,
+                                           {doc.id for doc in (*lab.documents, *root.documents)})
+                if entries and not store.include_optional_write():
+                    entries = []
                 if worker_draft:
                     order = procedure_drafts.create(store, child, actor)
+                    texts.pin(store, order.id, entries)
                     selected.append(dict(kind=category, id=order.id, title=objective, status=order.status,
                                          automatic=False, reused=False))
                 else:
-                    draft = first_draft.start(store, actor, {"experiment_id": child, "request_id": "investigation-" + key})
+                    draft = first_draft.start(store, actor, {"experiment_id": child, "request_id": "investigation-" + key},
+                                              library_entries=entries)
                     selected.append(dict(kind=category, id=draft["order"]["id"], title=objective, status=draft["state"],
                                          automatic=True, reused=False))
+                pinned = texts.pinned(store, selected[-1]["id"])
+                brief = briefing.mark_pinned(brief, {p["source_id"]: p["document_id"] for p in pinned})
                 briefing.save(store, selected[-1]["id"], brief)
                 if brief:
                     selected[-1]["briefing"] = briefing.summary(brief)
+                if pinned:
+                    selected[-1]["library"] = pinned
             else:
                 selection = sources
                 if selection is None:

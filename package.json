@@ -8,7 +8,7 @@
     "build": "next build",
     "build:lab": "node lab-factory/scripts/build_portal.mjs",
     "prestart": "npm run build:lab",
-    "start": "uv run --locked --project lab-factory python lab-factory/scripts/serve_portal.py",
+    "start": "uv run --locked --project lab-factory python lab-factory/scripts/serve_portal.py --worker",
     "prebuild": "node scripts/prepare-web.mjs",
     "predev:evolve": "node scripts/prepare-web.mjs",
     "test": "playwright test",

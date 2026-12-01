@@ -41,6 +41,11 @@ fit the kind of work, and the reference-library sources matched to the objective
   summary only.
 - A background job runner. Drafting still runs where it runs today.
 - Connectors.
+
+Status on 2026-11-30: the shared reference database and the background job runner have since been
+built (see `2026-11-28-shared-reference-library-design.md` and
+`2026-11-29-background-worker-design.md`). Connectors are still not built: the workspace's Connectors
+page is a list kept in the browser, and nothing fetches from an outside service.
 - Giving skills to the reviewer workers (decision evidence, paper review).
 - Checking that a worker's output reflects a skill.
 

@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import asdict
 from functools import partial, wraps
 
-from . import analysis_requests, briefing, offline_app, stage_plot
+from . import analysis_requests, briefing, offline_app, source_drafter, stage_plot, workers
 from .artifacts import ARTIFACT_EXAMPLES, ArtifactError
 from .context import ContextError, to_dict
 from .store import NotFound, Store
@@ -42,6 +42,20 @@ def _return_domain_errors(method, errors=_DOMAIN_ERRORS):
         try:
             return method(*args, **kwargs)
         except errors as exc:
+            return {"error": str(exc)}
+    return call
+
+
+def _return_draft_errors(method):
+    return _return_domain_errors(_return_context_errors(method))
+
+
+def _return_context_errors(method):
+    @wraps(method)
+    def call(*args, **kwargs):
+        try:
+            return method(*args, **kwargs)
+        except ContextError as exc:
             return {"error": str(exc)}
     return call
 
@@ -186,3 +200,24 @@ class AgentTools:
             "submission": submission.number,
             "artifact_digest": submission.artifact_digest,
         }
+
+    @_return_draft_errors
+    def claim_procedure_draft(self, worker: str) -> dict:
+        workers.seen(self._store, worker)
+        return {"job": source_drafter.claim(self._store, worker=worker)}
+
+    @_return_draft_errors
+    def worker_check_in(self, worker: str) -> dict:
+        workers.seen(self._store, worker)
+        return {"worker": worker}
+
+    @_return_draft_errors
+    def submit_procedure_draft(self, worker: str, work_order_id: str, token: str, outcome: dict) -> dict:
+        state = source_drafter.commit(self._store, work_order_id, token, outcome, worker=worker)
+        return {"state": state["state"], "work_order_id": work_order_id}
+
+    @_return_draft_errors
+    def fail_procedure_draft(self, worker: str, work_order_id: str, token: str, error: str) -> dict:
+        # Once a submission exists there is no job state; a stale token must still get an answer.
+        return (source_drafter.fail(self._store, work_order_id, token, error, worker=worker)
+                or {"state": None, "attempts": 0, "error": None})

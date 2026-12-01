@@ -258,6 +258,7 @@ def test_public_review_keeps_mcp_worker_only(client, monkeypatch):
     assert allowed.status_code == 200
     assert {tool["name"] for tool in allowed.json()["result"]["tools"]} == {
         "list_work_orders", "get_work_order_context", "claim_work_order", "submit_artifact", "get_lab_memory",
+        "claim_procedure_draft", "submit_procedure_draft", "fail_procedure_draft", "worker_check_in",
     }
 
 
@@ -334,7 +335,8 @@ def test_experiment_discovery_and_pinned_order_context(client, uvvis_lab_dict, b
     latest, = client.get("/api/experiments").json()["experiments"]
     assert latest["title"] == "Revised title" and latest["revision"] == 2
     pinned = client.get(f"/api/orders/{procedure}/context").json()
-    assert pinned == {"experiment": experiment, "experiment_revision": 1, "lab": uvvis_lab_dict, "lab_revision": 1}
+    assert pinned == {"experiment": experiment, "experiment_revision": 1, "lab": uvvis_lab_dict, "lab_revision": 1,
+                      "library": []}
 
 
 def test_order_creation_requires_current_displayed_revisions_when_supplied(client):

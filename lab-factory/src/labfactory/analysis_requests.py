@@ -12,6 +12,7 @@ from .workorders import WorkOrderError
 
 PLOT_PREFIX = "PLOT-"
 APP_PREFIX = "APP-"
+CLAIM_LEASE = 1800
 PREFIXES = (APP_PREFIX, PLOT_PREFIX)
 
 
@@ -38,13 +39,16 @@ def kind(key):
 
 
 def listing(store, status=None, prefix=None):
-    sql = "SELECT id,objective,status,worker,turn FROM drift_requests WHERE id LIKE ?"
+    sql = ("SELECT r.id,r.objective,r.status,r.worker,r.turn,"
+           "r.status='in_progress' AND COALESCE(c.expires,0) <= unixepoch() AS stale "
+           "FROM drift_requests r LEFT JOIN analysis_claims c ON c.request_id=r.id WHERE r.id LIKE ?")
     params = [(prefix or "") + "%"]
     if status:
-        sql += " AND status=?"
+        sql += " AND r.status=?"
         params.append(status)
-    rows = store.connection.execute(sql + " ORDER BY rowid", params)
-    return [{**dict(row), "kind": kind(row["id"])} for row in rows]
+    rows = store.connection.execute(sql + " ORDER BY r.rowid", params)
+    return [{**{k: row[k] for k in ("id", "objective", "status", "worker", "turn")}, "kind": kind(row["id"]),
+             **({"stale": True} if row["stale"] else {})} for row in rows]
 
 
 def detail(store, key):
@@ -92,12 +96,21 @@ def create(store, actor, data, prefix=PLOT_PREFIX, *, datasets=(), procedure=Non
 def claim(store, key, worker):
     if not isinstance(worker, str) or not worker.strip() or len(worker) > 160:
         raise WorkOrderError("Supply a worker name.")
+    row = _row(store, key)
+    live = "SELECT 1 FROM analysis_claims WHERE request_id=? AND expires > unixepoch()"
+    if row["status"] not in ("open", "in_progress") or (row["status"] == "in_progress" and worker != row["worker"]
+                                                         and store.connection.execute(live, (key,)).fetchone()):
+        raise WorkOrderError("This analysis request is no longer available to claim.")
     with store.transaction() as db:
-        row = _row(store, key)
-        if row["status"] == "open":
-            db.execute("UPDATE drift_requests SET status='in_progress',worker=? WHERE id=?", (worker, key))
-        elif row["status"] != "in_progress" or worker != row["worker"]:
+        # Guarded again so two workers racing for an expired claim cannot both win.
+        taken = db.execute(
+            f"UPDATE drift_requests SET status='in_progress',worker=? WHERE id=? AND (status='open' OR "
+            f"(status='in_progress' AND (worker=? OR NOT EXISTS ({live}))))",
+            (worker, key, worker, key))
+        if taken.rowcount != 1:
             raise WorkOrderError("This analysis request is no longer available to claim.")
+        db.execute("INSERT OR REPLACE INTO analysis_claims(request_id,expires) VALUES(?,unixepoch()+?)",
+                   (key, CLAIM_LEASE))
     return {"id": key, "status": "in_progress", "claim_id": row["turn"]}
 
 
@@ -116,6 +129,7 @@ def answer(store, key, actor, data):
         db.execute("UPDATE drift_turns SET answer=?,answered_by=? WHERE request_id=? AND turn=?",
                    (message, actor, key, data["turn"]))
         db.execute("UPDATE drift_requests SET turn=turn+1,status='open',worker=NULL WHERE id=?", (key,))
+        db.execute("DELETE FROM analysis_claims WHERE request_id=?", (key,))
     return {"id": key}
 
 
@@ -150,6 +164,7 @@ def submit(store, key, worker, artifact):
         db.execute("INSERT INTO drift_turns(request_id,turn,worker,submission) VALUES(?,?,?,?)",
                    (key, turn, worker, canonical_json(payload)))
         db.execute("UPDATE drift_requests SET status=?,html=?,artifact_digest=? WHERE id=?", (state, html, digest, key))
+        db.execute("DELETE FROM analysis_claims WHERE request_id=?", (key,))
         if state == "ready":
             from . import memory_capture
             memory_capture.on_app_ready(store, key)

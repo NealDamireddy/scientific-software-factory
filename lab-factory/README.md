@@ -20,6 +20,8 @@ After choosing a model, use **Browse experiments** to see objectives with a manu
 
 For the Agilent 1260 Infinity Binary LC, the coffee search pairs the instrument guide with an Agilent method that used that system and independent research on different equipment. Compare the equipment, sample and calibration before adopting a method. Select the records you want and choose **Create order with sources**. The reviewer and a connected agent can reopen the same record versions and cite them in a procedure submission.
 
+A source marked **Text in library** has shared text. Choose **Add source text** to store text for a source once for every lab, or **Revise source text** to replace it. New procedure work whose objective matches the source gets that text pinned as a citable document. Pinned text never changes after the fact, so revising a source affects new work only.
+
 To run the same search locally through an MCP client, run these commands from `lab-factory/`. Omit the objective and instrument arguments to list all available models and technique scopes.
 
 ```sh
@@ -102,6 +104,10 @@ uv run --locked labfactory --db "$db" wo show WO-1
 Look for `released: submission 1 by Local reviewer` and the approved artifact’s SHA-256 digest in the history. To run the tests, use `uv run --locked pytest -v`.
 
 During local review, use [`wo citation`](#inspect-a-pinned-citation) to read a cited document.
+
+### Run a worker
+
+The server never runs a model: drafts, apps, plots and analyses wait in a queue for a worker. From the repository root, `npm start` serves the researcher workspace and, when a signed-in Codex CLI is installed, also runs a local worker (`--worker`). Without a CLI it prints `No Codex CLI found: queued work waits for a worker.` and serves without one. To run a worker against another server, from `lab-factory/` use `uv run --locked labfactory worker --url https://SITE/mcp --worker NAME --token-file PATH`. A worker whose Codex CLI is not signed in claims nothing and does not check in, and one whose drafts keep failing pauses drafting for ten minutes; see [Background worker](docs/hosted.md#background-worker).
 
 ### Inspect a pinned citation
 
@@ -223,7 +229,7 @@ command = "uv"
 args = ["run", "--locked", "--project", "/absolute/path to/lab-factory", "labfactory", "--db", "/absolute/path to/labfactory.db", "serve"]
 ```
 
-The four agent tools are `list_work_orders`, `claim_work_order`, `get_work_order_context`, and `submit_artifact`. A rejected order reopens with the submitted artifact and reviewer's reason in its context.
+The agent tools are `list_work_orders`, `claim_work_order`, `get_work_order_context`, and `submit_artifact`; a worker can also claim, submit and fail procedure drafts with `claim_procedure_draft`, `submit_procedure_draft` and `fail_procedure_draft`, and `worker_check_in` records that a worker is connected while it works on something long. A rejected order reopens with the submitted artifact and reviewer's reason in its context.
 
 `get_work_order_context` also returns the briefing: the `skills` pinned to the work and a `reference_library` of suggested sources matched to the objective and instruments. A procedure work order returns it as a top-level `briefing` field; an analysis request (`APP-` or `PLOT-`) returns it at `contexts[0].briefing` inside `offline_app` or `drift_plot`. Suggested sources are pointers only; a worker cannot cite one until its text is added to the project.
 

@@ -68,7 +68,7 @@ def _read(client, url):
         return bytes(data), etag
 
 
-def _mutate(snapshot, operation, write):
+def _mutate(snapshot, operation, write, *, omit_optional_writes=False):
     # A request-private temporary file also works with Python builds that omit
     # sqlite3_serialize. The durable copy is the conditionally written blob.
     with TemporaryDirectory() as directory:
@@ -82,7 +82,16 @@ def _mutate(snapshot, operation, write):
             store = _RequestStore(db)
             # For a missing blob the initial schema alone is not a requested change.
             before = snapshot if snapshot is not None or not write else path.read_bytes()
-            result = store.run(operation, write)
+            store.omit_optional_writes = omit_optional_writes
+            try:
+                result = store.run(operation, write)
+            except sqlite3.OperationalError as exc:
+                if (omit_optional_writes or not store.attempted_optional_write
+                        or getattr(exc, "sqlite_errorcode", None) != sqlite3.SQLITE_FULL):
+                    raise
+                # No upload was attempted. Discard this attempt and rebuild from the original bytes.
+                db.rollback()
+                return _mutate(snapshot, operation, write, omit_optional_writes=True)
         if not write:
             return result, None
         if path.stat().st_size > MAX_BYTES:

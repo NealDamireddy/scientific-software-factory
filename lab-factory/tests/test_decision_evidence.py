@@ -1,10 +1,12 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from starlette.testclient import TestClient
 from labfactory import decision_evidence, source_drafter
 from labfactory.hosted import application
+from labfactory.hosted_storage import run_store
 from labfactory.store import Store
 from labfactory.workorders import WorkOrders
 
@@ -15,7 +17,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "procedure_drafts" / "filters.jso
 
 @pytest.mark.parametrize("outcome", ["resolved", "researcher_choice", "missing_method_detail", "bad_quote",
                                      "irrelevant_search", "late_question", "failed_decision_review", "citation_then_decision"])
-def test_decision_retrieval_and_gates(tmp_path, monkeypatch, outcome):
+def test_decision_retrieval_and_gates(tmp_path, monkeypatch, finish_drafts, outcome):
     body = json.loads(FIXTURE.read_text())
     docs = body["lab"]["documents"]
     # More passages with the exact goal than fit in the old goal-only retrieval.
@@ -76,17 +78,19 @@ def test_decision_retrieval_and_gates(tmp_path, monkeypatch, outcome):
     monkeypatch.setattr(decision_evidence, "ask", ask)
     monkeypatch.setattr(source_drafter, "generate", author)
     with TestClient(application, base_url="http://localhost", headers={"Origin": "http://localhost"}) as api:
-        response = api.post(PATH, json=body)
-        result = response.json()
+        queued = api.post(PATH, json=body)
+        assert queued.status_code == 202 and queued.json()["state"] == "drafting" and not draft_calls
+        assert finish_drafts(run_store) == [queued.json()["order"]["id"]]
+        result = api.get(f"{PATH}/{queued.json()['order']['id']}").json()
         if bad:
-            assert response.status_code == 201 and not draft_calls
-            assert result["state"] == "needs_input" and result["input_kind"] == "missing_method_detail"
+            assert result["state"] == "needs_input" and not draft_calls
+            assert result["input_kind"] == "missing_method_detail"
             assert "wavelength (nm)" in result["question"] and "method passage" in result["question"]
             assert set(result["submission"]["artifact"]) == {"needs_input"}
             assert "invented text" not in json.dumps(result)
             assert result == api.post(PATH, json=body).json()
             return
-        assert response.status_code == 201 and result == api.post(PATH, json=body).json()
+        assert result == api.post(PATH, json=body).json()
         assert any(d["search"] == query for d in result["decision_evidence"])
         if outcome == "failed_decision_review":
             assert len(draft_calls) == 2 and result["state"] == "needs_input"
@@ -123,17 +127,20 @@ def test_model_manual_on_instrument_step():
     assert all(c.passed for c in decision_evidence.checks(artifact, plan, reviewed))
 
 
+@pytest.mark.usefixtures("no_spacing")
 @pytest.mark.parametrize("failure_stage", ["planning", "late_question", "unverified_draft", "outage"])
-def test_verification_recovery_can_be_answered(tmp_path, monkeypatch, failure_stage):
+def test_verification_recovery_can_be_answered(tmp_path, monkeypatch, finish_drafts, failure_stage):
     body = json.loads(FIXTURE.read_text())
     db = str(tmp_path/"recovery.sqlite")
     monkeypatch.setenv("LABFACTORY_LOCAL_DB", db)
     monkeypatch.setenv("LABFACTORY_PUBLIC_REVIEW", "1")
     monkeypatch.setenv("LABFACTORY_AGENTS", "{}")
 
+    failures = SimpleNamespace(outage=True)
+
     def prepare(lab, experiment, context, timeout):
         answer_id = context["answer_document_id"]
-        if failure_stage == "outage":
+        if failure_stage == "outage" and failures.outage:
             raise RuntimeError("Worker unavailable")
         if not answer_id and failure_stage == "planning":
             raise decision_evidence.InvalidDecision("Unverified evidence in decision assessment")
@@ -165,12 +172,23 @@ def test_verification_recovery_can_be_answered(tmp_path, monkeypatch, failure_st
         {"index": 1, "steps": [1], "passed": True, "reason": "Uses the prescribed channel."}])
     with TestClient(application, base_url="http://localhost", headers={"Origin": "http://localhost"}) as api:
         res = api.post(PATH, json=body)
-        start = res.json()
+        queued = res.json()
+        assert res.status_code == 202 and queued["state"] == "drafting"
         if failure_stage == "outage":
-            assert res.status_code == 503 and start["state"] == "drafting"
-            assert api.get(PATH+"/"+start["order_id"]).json()["submission"] is None
+            # The interrupted assessment leaves the same order drafting, with the failure recorded.
+            assert finish_drafts(run_store) == []
+            pending = api.get(PATH + "/" + queued["order"]["id"]).json()
+            assert pending["state"] == "drafting" and pending["submission"] is None
+            assert pending["author"]["attempts"] == 1 and "could not be verified" in pending["author"]["error"]
+            # A later completion, once the assessment works, finishes the same order.
+            monkeypatch.setattr(failures, "outage", False)
+            assert finish_drafts(run_store) == [queued["order"]["id"]]
+            finished = api.get(PATH + "/" + queued["order"]["id"]).json()
+            assert finished["state"] == "needs_input" and finished["author"] is None
             return
-        assert res.status_code == 201 and start["state"] == "needs_input"
+        assert finish_drafts(run_store) == [queued["order"]["id"]]
+        start = api.get(PATH + "/" + queued["order"]["id"]).json()
+        assert start["state"] == "needs_input"
         assert start["input_kind"] == "missing_method_detail" and "wavelength (nm)" in start["question"]
         assert "retired" not in start["question"] and "520" not in start["question"] and "999" not in start["question"]
         assert start == api.post(PATH, json=body).json()
@@ -179,6 +197,8 @@ def test_verification_recovery_can_be_answered(tmp_path, monkeypatch, failure_st
         answer = {"request_id": "addendum", "title": "Approved study channel", "text": "Use 520 nm."}
         url = f"{PATH}/{parent}/answers"
         response = api.post(url, json=answer)
-        final = response.json()
-        assert response.status_code == 201 and final["state"] == "in_review" and final["previous_order"] == parent
+        assert response.status_code == 202 and response.json()["state"] == "drafting"
+        assert finish_drafts(run_store) == [response.json()["order"]["id"]]
+        final = api.get(f"{PATH}/{response.json()['order']['id']}").json()
+        assert final["state"] == "in_review" and final["previous_order"] == parent
         assert final["submission"]["passed"] and final == api.post(url, json=answer).json()

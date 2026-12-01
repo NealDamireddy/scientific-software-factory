@@ -5,16 +5,18 @@ import { BookOpen, ChartColumn, ChevronRight, ClipboardList, FileSpreadsheet, Fi
 import type { Procedure } from "./research-api";
 import { apiUrl, researchRequest } from "./research-api";
 import { AppDetail, DraftDetail, Notice, useRead } from "./research-workflows";
+import { formatBytes, replacesShared, scopeLabel, shareable, type LibraryEntry } from "./library-model";
 
 export type Project = { id: string; title: string; lab_id?: string; lab_name?: string; hypothesis?: string };
 export type Resource = {
   id: string; title: string; kind: "app" | "procedure" | "data"; status?: string;
-  path?: string; automatic?: boolean; tabular?: boolean; reused?: boolean; submission?: number;
+  path?: string; automatic?: boolean; tabular?: boolean; reused?: boolean; submission?: number; author_state?: "queued" | "running" | null;
   briefing?: {
     skills: {id: string; name: string; version: string}[];
-    references: {id: string; kind: string; title: string; url: string; locator: string}[];
+    references: {id: string; kind: string; title: string; url: string; locator: string; document_id?: string}[];
     instrument: string | null;
   };
+  library?: {document_id: string; source_id: string; title: string; scope: "shared" | "lab"; entry_id: number; revision: number}[];
 };
 export type Investigation = { id: string; project_id: string; experiment_id?: string; objective: string; resources: Resource[] };
 export type Question = { question: string; field: string; options: Project[]; matches?: Resource[] };
@@ -23,7 +25,7 @@ type Experiment = ResearchExperimentSummary & {requests: Investigation[]; resour
 type Inventory = {
   hypothesis: string; experiments: Experiment[];
   context: { experiment: {id:string; goal: string; documents: {id:string; title:string; text:string}[]};
-    lab: {name:string; documents: {id:string; title:string; text:string}[]; instruments:{id:string; name:string; model:string}[]};
+    lab: {id:string; name:string; documents: {id:string; title:string; text:string}[]; instruments:{id:string; name:string; model:string}[]};
     experiment_revision: number; lab_revision:number };
   resources: Resource[]; investigations: Investigation[] };
 const kindLabel = { app: "Analysis app", procedure: "Procedure", data: "Dataset" };
@@ -77,9 +79,9 @@ function WorkerProcedure({id}: {id: string}) {
 
 const resourceIcon = {app: ChartColumn, procedure: ClipboardList, data: FileSpreadsheet};
 
-function ResourceItem({item, projectId, showByDefault = false, objective, experimentId, usedIn, open}: {
+function ResourceItem({item, projectId, showByDefault = false, objective, experimentId, usedIn, open, refresh}: {
   item: Resource; projectId: string; showByDefault?: boolean; objective?: string; experimentId?: string;
-  usedIn?: ResearchExperimentSummary[]; open: (id: string) => void;
+  usedIn?: ResearchExperimentSummary[]; open: (id: string) => void; refresh: () => void;
 }) {
   const [expanded, setExpanded] = useState(showByDefault);
   const [draft, setDraft] = useState(item.id);
@@ -100,20 +102,25 @@ function ResourceItem({item, projectId, showByDefault = false, objective, experi
       <button key={e.id} onClick={() => open(e.id)}>{e.title}</button>)}</div>}
     {expanded && !item.path && !item.tabular && <div className="project-resource-view">{item.kind === "app"
       ? <AppDetail id={item.id} embedded/> : item.automatic
-      ? <DraftDetail key={draft} id={draft} open={setDraft} embedded/> : <WorkerProcedure id={item.id}/>}</div>}
+      ? <DraftDetail key={draft} id={draft} open={setDraft} embedded onChange={refresh}/> : <WorkerProcedure id={item.id}/>}</div>}
     {item.kind === "procedure" && item.status === "released" &&
       <a href={"#analysis/new?" + new URLSearchParams({project:projectId, procedure:item.id, ...(experimentId && {experiment:experimentId})})}>Use this procedure for a tabular analysis</a>}
-    {item.briefing && <details className="project-briefing">
+    {!!(item.briefing || item.library?.length) && <details className="project-briefing">
       <summary>Agent briefing</summary>
-      {item.briefing.skills.length > 0 && <p>Skills · {item.briefing.skills.map((s, n) =>
+      {!!item.briefing?.skills.length && <p>Skills · {item.briefing.skills.map((s, n) =>
         <span key={s.id}>{n > 0 && ", "}<span title={s.version}>{s.name}</span></span>)}</p>}
-      {item.briefing.instrument && <p>Instrument · {item.briefing.instrument}</p>}
-      {item.briefing.references.length > 0 && <>
+      {item.briefing?.instrument && <p>Instrument · {item.briefing.instrument}</p>}
+      {!!item.library?.length && <>
+        <h4>Pinned library text</h4>
+        <ul>{item.library.map(l => <li key={l.document_id}>{l.title} · {scopeLabel(l.scope)}</li>)}</ul>
+      </>}
+      {!!item.briefing?.references.length && <>
         <h4>Suggested sources</h4>
         <ul>{item.briefing.references.map(r => <li key={r.id}>
-          <a href={r.url} target="_blank" rel="noopener noreferrer">{r.title}</a> · {r.locator}</li>)}</ul>
+          <a href={r.url} target="_blank" rel="noopener noreferrer">{r.title}</a> · {r.locator}{r.document_id && " · pinned as text"}</li>)}</ul>
       </>}
-      <p className="project-briefing-note">Suggested sources are pointers from the reference library. A worker cannot cite them until their text is added to the project.</p>
+      {(!!item.briefing?.references.length || !!item.library?.length) &&
+        <p className="project-briefing-note">Pinned library text can be cited. Other suggested sources are pointers until their text is added to the library.</p>}
     </details>}
   </div>;
 }
@@ -137,7 +144,9 @@ function experimentStatus(experiment: Experiment) {
   switch (item.status) {
     case "open": return subject + " is waiting for a worker.";
     case "drafting":
-    case "in_progress": return item.kind === "procedure" ? "A worker is drafting your procedure." : "A worker is building your analysis app.";
+    case "in_progress":
+      if (item.kind !== "procedure") return "A worker is building your analysis app.";
+      return item.automatic ? (item.author_state === "running" ? "A worker is drafting your procedure." : "Your procedure is queued for drafting.") : "A worker is writing your procedure.";
     case "in_review": return subject + (item.kind === "procedure" ? " draft" : "") + " is ready for review.";
     case "released":
     case "ready": return subject + " is ready to use.";
@@ -232,8 +241,36 @@ function AttachFromProject({items, save}: {items: Resource[]; save: SaveMetadata
   </details>;
 }
 
-function ExperimentRecord({experiment, inventory, open, onAddWork, save}: {
+function LabLibrary({labId}: {labId: string}) {
+  const {data, error, refresh} = useRead<{entries: LibraryEntry[]}>("library?lab_id=" + encodeURIComponent(labId));
+  const [failure, setFailure] = useState("");
+  async function share(entry: LibraryEntry, entries: LibraryEntry[]) {
+    const consequence = replacesShared(entry, entries) ? "It replaces the shared text every lab uses for this source. " : "";
+    if (!window.confirm("Share “" + entry.title + "” with every lab? " + consequence + "This cannot be undone.")) return;
+    setFailure("");
+    try {
+      await researchRequest("library/" + entry.id + "/share", {lab_id: labId});
+      refresh();
+    } catch (problem) {
+      setFailure(problem instanceof Error ? problem.message : "Sharing failed.");
+    }
+  }
+  return <section className="project-lab-library" aria-label="Lab library">
+    <h3>Lab library</h3>
+    <Notice error={error || failure}/>
+    {data && (data.entries.length === 0
+      ? <p className="project-note empty">No source text yet. Text you supply when a worker asks for a source is kept here for this lab.</p>
+      : <ul>{data.entries.map(e => <li key={e.id}>
+        <strong>{e.title}</strong>
+        <small>{scopeLabel(e.scope)} · {formatBytes(e.bytes)} · {e.contributed_by} · revision {e.revision}</small>
+        {shareable(e, data.entries) && <button className="ws-button" onClick={() => share(e, data.entries)}>Share with all labs</button>}
+      </li>)}</ul>)}
+  </section>;
+}
+
+function ExperimentRecord({experiment, inventory, open, onAddWork, save, refresh}: {
   experiment: Experiment; inventory: Inventory; open: RecordProps["open"]; onAddWork: RecordProps["onAddWork"]; save: SaveMetadata;
+  refresh: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const request = experiment.requests[0];
@@ -241,7 +278,7 @@ function ExperimentRecord({experiment, inventory, open, onAddWork, save}: {
   const defaultWork = expandedWork?.length ? expandedWork : request?.resources;
   const uploadQuery = new URLSearchParams({project: experiment.project_id, experiment: experiment.id});
   // The project listing carries current records only; the agent briefing lives on the request that created the work.
-  const briefings = new Map(experiment.requests.flatMap(r => r.resources).filter(r => r.briefing).map(r => [r.id, r.briefing]));
+  const created = new Map(experiment.requests.flatMap(r => r.resources).filter(r => r.briefing || r.library).map(r => [r.id, {briefing: r.briefing, library: r.library}]));
   return <>
     <header className="ws-pagehead project-experiment-head">
       <div><div className="ws-eyebrow">Experiment</div><h1>{experiment.title}</h1></div>
@@ -256,8 +293,8 @@ function ExperimentRecord({experiment, inventory, open, onAddWork, save}: {
     <section className="project-record-section">
       <div className="ws-sectionhead"><h2>Attached work</h2><a className="ws-button" href={"#analysis/new?" + uploadQuery}><Upload size={16} aria-hidden/>Upload readings</a></div>
       <div className="project-attached-work">{experiment.resources.map(item => <ResourceItem key={item.id}
-        item={briefings.has(item.id) ? {...item, briefing: briefings.get(item.id)} : item}
-        projectId={experiment.project_id} experimentId={experiment.id} open={open}
+        item={created.has(item.id) ? {...item, ...created.get(item.id)} : item}
+        projectId={experiment.project_id} experimentId={experiment.id} open={open} refresh={refresh}
         objective={experiment.question}
         usedIn={inventory.experiments.filter(e => e.id !== experiment.id && e.resources.some(r => r.id === item.id))}
         showByDefault={defaultWork?.some(r => r.id === item.id)}/>)}</div>
@@ -273,8 +310,11 @@ function ExperimentRecord({experiment, inventory, open, onAddWork, save}: {
   </>;
 }
 
+const inventoryPending = (inventory: Inventory) => inventory.experiments.some(e =>
+  e.resources.some(r => ["drafting", "open", "in_progress"].includes(r.status || "")));
+
 export function ProjectInvestigations({ projectId, active, open, compose, onAddWork, onChange, simulatedExperiments }: RecordProps) {
-  const {data, error, refresh} = useRead<Inventory>("research-projects?project=" + encodeURIComponent(projectId));
+  const {data, error, refresh} = useRead<Inventory>("research-projects?project=" + encodeURIComponent(projectId), inventoryPending);
   async function save(fields: Record<string,string>) {
     const endpoint = active ? "research-experiments/" + encodeURIComponent(active) : "research-projects";
     await researchRequest(endpoint, {project_id:projectId, ...fields});
@@ -286,7 +326,7 @@ export function ProjectInvestigations({ projectId, active, open, compose, onAddW
     <Notice error={error}/>
     {!data && !error && <p role="status">Loading project records…</p>}
     {data && (active ? (experiment ?
-      <ExperimentRecord key={experiment.id} experiment={experiment} inventory={data} open={open} onAddWork={onAddWork} save={save}/> :
+      <ExperimentRecord key={experiment.id} experiment={experiment} inventory={data} open={open} onAddWork={onAddWork} save={save} refresh={refresh}/> :
       <p>That experiment is unavailable in this project.</p>) : <>
       <RecordNote section="hypothesis" value={data.hypothesis} save={save}/>
       <section className="project-record-section">
@@ -305,7 +345,7 @@ export function ProjectInvestigations({ projectId, active, open, compose, onAddW
       <div className="ws-sectionhead project-materials-heading"><h2>Project resources</h2>
         <a className="ws-button" href={"#analysis/new?project=" + encodeURIComponent(projectId)}><Upload size={16} aria-hidden/>Upload project readings</a></div>
       <details className="project-disclosure"><summary><Files size={19} aria-hidden/>Data, procedures and apps ({data.resources.length})<ChevronRight className="project-chevron" size={16} aria-hidden/></summary>
-        {data.resources.length === 0 ? <p>No saved resources yet.</p> : data.resources.map(item => <ResourceItem key={item.id} item={item} projectId={projectId} open={open}
+        {data.resources.length === 0 ? <p>No saved resources yet.</p> : data.resources.map(item => <ResourceItem key={item.id} item={item} projectId={projectId} open={open} refresh={refresh}
           usedIn={data.experiments.filter(e => e.resources.some(r => r.id === item.id))}/>)}
       </details>
       <details className="project-disclosure"><summary><BookOpen size={19} aria-hidden/>Registered lab context<ChevronRight className="project-chevron" size={16} aria-hidden/></summary>
@@ -315,6 +355,7 @@ export function ProjectInvestigations({ projectId, active, open, compose, onAddW
           {data.context.lab.instruments.map(i => <p key={i.id}>{i.name} · {i.model}</p>)}
           {[...data.context.lab.documents,...data.context.experiment.documents].map((d,i) =>
             <details key={i}><summary>{d.title}</summary><p>{d.text}</p></details>)}
+          <LabLibrary labId={data.context.lab.id}/>
           <div className="project-context-actions"><a href="#context">Edit lab context</a>
             <button className="ws-button" onClick={() => compose("Ask a worker to draft a procedure for " + data.context.experiment.goal)}>Request a worker draft</button></div>
         </div>

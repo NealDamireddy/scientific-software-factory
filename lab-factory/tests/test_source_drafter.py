@@ -1,8 +1,6 @@
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
-from threading import Event
 
 import pytest
 from starlette.testclient import TestClient
@@ -13,6 +11,7 @@ from labfactory.workorders import WorkOrders
 from labfactory import source_drafter
 from labfactory.procedure_drafts import passages
 from labfactory.hosted import application
+from labfactory.hosted_storage import run_store
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "procedure_drafts"
@@ -51,7 +50,7 @@ def _step(context, documents, text):
 
 
 @pytest.mark.parametrize("name", ["exoplanets", "filters"])
-def test_goal_sources_question_answer_and_verification(api, monkeypatch, name):
+def test_goal_sources_question_answer_and_verification(api, monkeypatch, finish_drafts, name):
     calls = []
     def author(context, feedback):
         calls.append((context, feedback))
@@ -69,14 +68,19 @@ def test_goal_sources_question_answer_and_verification(api, monkeypatch, name):
     monkeypatch.setattr(source_drafter, "generate", author)
     request = _input(name)
     response = api.post(PATH, json=request)
-    assert response.status_code == 201
-    start = response.json()
-    order_id = start["order"]["id"]
+    assert response.status_code == 202 and response.json()["state"] == "drafting" and not calls
+    order_id = response.json()["order"]["id"]
+    assert finish_drafts(run_store) == [order_id]
+    start = api.get(f"{PATH}/{order_id}").json()
     assert start["state"] == "needs_input" and start["submission"]["worker"] == source_drafter.WORKER
     assert api.post(PATH, json=request).json() == start and len(calls) == 1
     answer = {"request_id": "reply", "title": "Decision", "text": "Use 520 nm." if name == "filters" else "Transit discoveries only."}
     path = f"{PATH}/{order_id}/answers"
-    final = api.post(path, json=answer).json()
+    queued = api.post(path, json=answer)
+    assert queued.status_code == 202 and queued.json()["state"] == "drafting" and len(calls) == 1
+    assert api.post(path, json=answer).json()["order"]["id"] == queued.json()["order"]["id"]
+    assert finish_drafts(run_store) == [queued.json()["order"]["id"]]
+    final = api.get(f"{PATH}/{queued.json()['order']['id']}").json()
     assert final["state"] == "in_review" and final["submission"]["number"] == 1
     assert all(r["passed"] for r in final["submission"]["results"])
     assert final["previous_order"] == order_id and final["order"]["experiment_revision"] == 2
@@ -87,39 +91,47 @@ def test_goal_sources_question_answer_and_verification(api, monkeypatch, name):
         assert "outside" in str(calls[-1][1]["failures"])
 
 
-def test_interrupted_model_call_retries_same_job_and_never_persists_invalid_draft(api, monkeypatch):
+@pytest.mark.usefixtures("no_spacing")
+def test_interrupted_model_call_retries_same_job_and_never_persists_invalid_draft(api, monkeypatch, finish_drafts):
     request = _input("exoplanets")
     monkeypatch.setattr(source_drafter, "generate", lambda *_: {"steps": []})
     first = api.post(PATH, json=request)
-    assert first.status_code == 503
-    order_id = first.json()["order_id"]
+    assert first.status_code == 202
+    order_id = first.json()["order"]["id"]
+    with pytest.raises(source_drafter.DraftUnavailable):
+        finish_drafts(run_store, raise_errors=True)
     pending = api.get(f"{PATH}/{order_id}").json()
     assert pending["state"] == "drafting" and pending["submission"] is None
+    assert pending["author"]["state"] == "queued" and pending["author"]["attempts"] == 1 and pending["author"]["error"]
     monkeypatch.setattr(source_drafter, "generate", lambda *_: {"needs_input": "Which cohort?"})
-    second = api.post(PATH, json=request).json()
-    assert second["order"]["id"] == order_id and second["question"] == "Which cohort?"
+    second = api.post(PATH, json=request)
+    assert second.status_code == 202 and second.json()["order"]["id"] == order_id
+    assert finish_drafts(run_store) == [order_id]
+    final = api.get(f"{PATH}/{order_id}").json()
+    assert final["order"]["id"] == order_id and final["question"] == "Which cohort?" and final["author"] is None
 
 
-def test_overlapping_replays_share_one_author_and_do_not_hold_write_lock(api, monkeypatch):
-    entered, proceed = Event(), Event()
+def test_overlapping_replays_share_one_job_and_one_author(api, monkeypatch, finish_drafts):
+    calls = []
     def author(*_):
-        entered.set()
-        assert proceed.wait(8)
+        calls.append(1)
         return {"needs_input": "Which discovery cohort?"}
     monkeypatch.setattr(source_drafter, "generate", author)
     request = _input("exoplanets")
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        original = pool.submit(api.post, PATH, json=request)
-        try:
-            assert entered.wait(5)
-            duplicate = api.post(PATH, json=request)
-            assert duplicate.status_code == 202 and duplicate.json()["state"] == "drafting"
-        finally:
-            proceed.set()
-        assert original.result().json()["state"] == "needs_input"
+    original = api.post(PATH, json=request)
+    duplicate = api.post(PATH, json=request)
+    assert original.status_code == duplicate.status_code == 202
+    assert original.json() == duplicate.json() and original.json()["state"] == "drafting"
+    with Store(os.environ["LABFACTORY_LOCAL_DB"]) as store:
+        assert store.connection.execute("SELECT COUNT(*) FROM procedure_author_jobs").fetchone()[0] == 1
+    assert not calls
+    order_id = original.json()["order"]["id"]
+    assert finish_drafts(run_store) == [order_id] and len(calls) == 1
+    assert api.post(PATH, json=request).json()["state"] == "needs_input" and len(calls) == 1
+    assert finish_drafts(run_store) == [] and len(calls) == 1
 
 
-def test_paper_omission_triggers_automatic_correction(api, monkeypatch):
+def test_paper_omission_triggers_automatic_correction(api, monkeypatch, finish_drafts):
     request = _input("grapes")
     unrelated = {"id": "other", "kind": "paper", "title": "Soil survey",
                  "source": "field notes", "text": "Soil cores were taken from vineyard plots."}
@@ -139,11 +151,15 @@ def test_paper_omission_triggers_automatic_correction(api, monkeypatch):
     monkeypatch.setattr(source_drafter, "generate", author)
     monkeypatch.setattr(source_drafter.paper_review, "review", lambda *_: reviews)
     start = api.post(PATH, json=request).json()
+    assert finish_drafts(run_store) == [start["order"]["id"]]
     answer = {"request_id": "reply", "title": "Decision",
               "text": "Use the six individual berry-juice specimens from each lot and compare the two lot means. "
                       "The composites are outside this comparison."}
     path = f"{PATH}/{start['order']['id']}/answers"
-    final = api.post(path, json=answer).json()
+    queued = api.post(path, json=answer)
+    assert queued.status_code == 202 and queued.json()["state"] == "drafting" and not draft_calls
+    assert finish_drafts(run_store) == [queued.json()["order"]["id"]]
+    final = api.get(f"{PATH}/{queued.json()['order']['id']}").json()
     assert final["state"] == "in_review" and final["submission"]["number"] == 1
     assert draft_calls == [None]
     assert final == api.post(path, json=answer).json()
@@ -173,7 +189,8 @@ def test_paper_omission_triggers_automatic_correction(api, monkeypatch):
             parse_artifact("procedure", artifact), lab, exp, reviews[:1]))
 
 
-def test_paper_review_failure_leaves_no_verified_submission(api, monkeypatch):
+@pytest.mark.usefixtures("no_spacing")
+def test_paper_review_failure_leaves_no_verified_submission(api, monkeypatch, finish_drafts):
     request = _input("grapes")
     def author(context, _feedback):
         if not context["answer_document_id"]:
@@ -189,15 +206,21 @@ def test_paper_review_failure_leaves_no_verified_submission(api, monkeypatch):
     monkeypatch.setattr(source_drafter, "generate", author)
     monkeypatch.setattr(source_drafter.paper_review, "review", unavailable)
     start = api.post(PATH, json=request).json()
+    assert finish_drafts(run_store) == [start["order"]["id"]]
     path = f"{PATH}/{start['order']['id']}/answers"
     answer = {"title": "Decision", "request_id": "reply", "text": "Six individual berries per lot; compare the two means"}
-    failed = api.post(path, json=answer)
-    assert failed.status_code == 503
-    pending = api.get(f"{PATH}/{failed.json()['order_id']}").json()
+    queued = api.post(path, json=answer)
+    assert queued.status_code == 202
+    successor = queued.json()["order"]["id"]
+    assert finish_drafts(run_store) == []
+    pending = api.get(f"{PATH}/{successor}").json()
     assert pending["state"] == "drafting" and pending["submission"] is None
+    assert pending["author"]["attempts"] == 1 and "paper review" in pending["author"]["error"]
 
     # Retrying with a reviewer that omits the paper must also fail closed.
     monkeypatch.setattr(source_drafter.paper_review, "review", lambda *_: [])
-    retry = api.post(path, json=answer)
-    assert retry.status_code == 503 and retry.json()["order_id"] == pending["order"]["id"]
-    assert api.get(f"{PATH}/{pending['order']['id']}").json()["submission"] is None
+    assert finish_drafts(run_store) == []
+    retried = api.get(f"{PATH}/{successor}").json()
+    assert retried["order"]["id"] == successor and retried["submission"] is None
+    assert retried["state"] == "drafting" and retried["author"]["attempts"] == 2
+    assert api.post(path, json=answer).json()["order"]["id"] == successor

@@ -1,9 +1,10 @@
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
 
 from labfactory import analysis_requests, briefing, investigations, research_experiments, tabular_service
-from labfactory.context import ContextError
+from labfactory.context import ContextError, Document
 from labfactory.store import NotFound, Store
 from labfactory.workorders import WorkOrderError
 
@@ -484,3 +485,324 @@ def test_added_work_in_an_experiment_carries_the_briefing_and_reuse_does_not(sto
     record, = [e for e in investigations.inventory(store, project)["experiments"] if e["id"] == experiment]
     assert record["requests"][0]["resources"][0]["briefing"] == resource["briefing"]
     assert [r["id"] for r in record["resources"]] == [resource["id"]]
+
+
+CARY_ID = "agilent-cary-60-user-guide"
+CARY_OBJECTIVE = "Check wavelength accuracy on the Agilent Cary 60"
+
+
+def _procedure(store, objective, project="proj"):
+    return investigations.resolve(store, "R", request(project, objective, kind="procedure"))["resources"][-1]
+
+
+def _project_lab(store):
+    _lab_project(store)
+    return store.get_experiment("proj")[0].lab_id
+
+
+def test_new_procedure_pins_shared_text_for_a_matched_source(store, monkeypatch, tmp_path):
+    from labfactory import library
+    from labfactory.workorders import WorkOrders
+    from labfactory import workers
+    workers.seen(store, "Bench worker")
+    _project_lab(store)
+    entry = library.add(store, "Ana", "Wavelength accuracy is checked with the internal filter.", source_id=CARY_ID)
+    resource = _procedure(store, CARY_OBJECTIVE)
+    assert resource["library"] == [{"document_id": "library:" + CARY_ID, "source_id": CARY_ID, "title": entry["title"],
+                                    "scope": "shared", "entry_id": entry["id"], "revision": 1}]
+    refs = {r["id"]: r for r in resource["briefing"]["references"]}
+    assert refs[CARY_ID]["document_id"] == "library:" + CARY_ID
+    findings = briefing.load(store, resource["id"])["reference_library"]["findings"]
+    assert [f["id"] for f in findings if "document_id" in f] == [CARY_ID]
+    lab, experiment = WorkOrders(store).pinned_context(resource["id"])
+    assert experiment.documents[0].id == "library:" + CARY_ID
+    assert resource["status"] == "drafting"
+    children = [r["id"] for r in store.connection.execute("SELECT DISTINCT id FROM records WHERE kind='experiment' AND id LIKE 'investigation-%'")]
+    assert children and all(store.get_experiment(i)[0].documents == () for i in children)
+
+
+@pytest.mark.parametrize("installed", [False, True], ids=["missing-cli", "signed-out-cli"])
+def test_library_only_request_can_be_answered_without_a_signed_in_drafter(store, monkeypatch, tmp_path, installed):
+    from labfactory import first_draft, library
+    from labfactory.workorders import WorkOrders
+    monkeypatch.setenv("PATH", str(tmp_path))
+    if installed:
+        cli = tmp_path / "codex"
+        cli.write_text('#!/bin/sh\n[ "$*" = "login status" ] && exit 1\nexit 0\n')
+        cli.chmod(0o755)
+    lab_id = _project_lab(store)
+    partial = "Wavelength accuracy is checked with the internal filter."
+    entry = library.add(store, "Ana", partial, source_id=CARY_ID)
+    req = request("proj", CARY_OBJECTIVE, kind="procedure")
+    result = investigations.resolve(store, "R", req)
+    assert investigations.resolve(store, "R", req) == result
+    resource, = result["resources"]
+    assert resource["status"] == "needs_input"
+    assert [item["entry_id"] for item in resource["library"]] == [entry["id"]]
+    assert store.connection.execute("SELECT COUNT(*) FROM procedure_author_jobs").fetchone()[0] == 0
+
+    order_id = resource["id"]
+    detail = first_draft.detail(store, order_id)
+    source = next(s for s in detail["suggested_sources"] if s["id"] == CARY_ID)
+    passage = "Record the wavelength accuracy result."
+    answer = {"request_id": "reply", "source_id": source["id"], "title": source["title"], "text": passage}
+    successor = first_draft.answer(store, "R", order_id, answer)
+    assert successor["state"] == "in_review"
+    assert first_draft.answer(store, "R", order_id, answer) == successor
+    combined = library.visible(store, lab_id)[CARY_ID]
+    assert library.get(store, combined["id"])["text"] == partial + "\n\n" + passage
+    _, original = WorkOrders(store).pinned_context(order_id)
+    assert original.documents[0].text == partial
+
+
+@pytest.mark.parametrize("document_id", ["method-1", "library:my-own-note"])
+def test_real_documents_still_go_to_the_drafter_when_none_is_available(store, monkeypatch, document_id):
+    from labfactory import first_draft, procedure_drafts, source_drafter
+    monkeypatch.setattr(source_drafter, "available", lambda *_: False)
+    _project_lab(store)
+    experiment, _ = store.get_experiment("proj")
+    doc = Document(document_id, "note", "Own notes", "me", "Some prose that is not a method.")
+    store.put_experiment(replace(experiment, documents=(doc,)), allow_unassigned=True)
+    order = procedure_drafts.create(store, "proj", "R")
+    data = {"request_id": "r1"}
+    assert first_draft._compile(store, order, "R", data, "fp", None)["state"] == "drafting"
+
+
+def test_worker_draft_path_pins_library_text(store):
+    from labfactory import library
+    _project_lab(store)
+    entry = library.add(store, "Ana", "Wavelength accuracy is checked with the internal filter.", source_id=CARY_ID)
+    resource = _procedure(store, "Ask a worker to draft a procedure to check wavelength accuracy on the Agilent Cary 60")
+    assert [item["entry_id"] for item in resource["library"]] == [entry["id"]]
+    assert resource["briefing"]["references"][0]["document_id"] == "library:" + CARY_ID
+    findings = briefing.load(store, resource["id"])["reference_library"]["findings"]
+    assert [f["id"] for f in findings if f.get("document_id") == "library:" + CARY_ID] == [CARY_ID]
+
+
+@pytest.mark.usefixtures("no_spacing")
+def test_inventory_reports_a_draft_that_failed_three_times_and_recovers_on_retry(store):
+    from labfactory import library, source_drafter, workers
+    workers.seen(store, "Bench worker")
+    _project_lab(store)
+    library.add(store, "Ana", "Wavelength accuracy is checked with the internal filter.", source_id=CARY_ID)
+    order = _procedure(store, CARY_OBJECTIVE)["id"]
+
+    def status():
+        return {r["id"]: r["status"] for r in investigations.resources(store, "proj")}[order]
+
+    assert status() == "in_progress"
+    for attempt in range(1, source_drafter.MAX_ATTEMPTS + 1):
+        job = source_drafter.claim(store)
+        source_drafter.fail(store, order, job["token"], "no model")
+        assert status() == ("failed" if attempt == source_drafter.MAX_ATTEMPTS else "in_progress")
+    assert source_drafter.job_state(store, order)["state"] == "failed"
+    source_drafter.retry(store, order)
+    assert status() == "in_progress"
+
+
+def test_colliding_library_document_is_not_claimed(store):
+    from labfactory import library
+    from labfactory.context import Document
+    _project_lab(store)
+    root, _ = store.get_experiment("proj")
+    store.put_experiment(replace(root, documents=(Document("library:" + CARY_ID, "note", "Mine", "me", "Mine."),)))
+    library.add(store, "Ana", "Wavelength accuracy is checked with the internal filter.", source_id=CARY_ID)
+    resource = _procedure(store, CARY_OBJECTIVE)
+    assert "library" not in resource
+    assert not any("document_id" in f for f in briefing.load(store, resource["id"])["reference_library"]["findings"])
+
+
+def test_pinned_text_is_capped_in_total_size(store, monkeypatch):
+    from labfactory import library
+    assert library.MAX_PINNED_BYTES == 512 * 1024
+    monkeypatch.setattr(library, "MAX_PINNED_BYTES", 1000)
+    _project_lab(store)
+    first = library.add(store, "Ana", "Wavelength accuracy. " + "x" * 600, source_id=CARY_ID)
+    library.add(store, "Ana", "Moisture. " + "x" * 600, source_id="ihc-2009-honey-moisture")
+    small = library.add(store, "Ana", "Small note.", title="Wavelength accuracy checklist", lab_id="lab")
+    brief = {"reference_library": {"findings": [{"id": CARY_ID}, {"id": "ihc-2009-honey-moisture"}]}}
+    entries = investigations._library_entries(store, "lab", brief, "Wavelength accuracy checklist")
+    assert [e["id"] for e in entries] == [first["id"], small["id"]]
+    assert sum(e["bytes"] for e in entries) <= library.MAX_PINNED_BYTES
+
+
+def test_library_read_failure_after_the_transaction_ended_is_not_hidden(store):
+    import sqlite3
+    class Gone:
+        in_transaction = False
+        def execute(self, *a, **k):
+            raise sqlite3.OperationalError("gone")
+    store.connection, real = Gone(), store.connection
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            investigations._library_entries(store, "lab", {"reference_library": {"findings": [{"id": CARY_ID}]}}, "x")
+    finally:
+        store.connection = real
+
+
+def test_new_procedure_pins_the_labs_own_contributed_text(store, monkeypatch):
+    from labfactory import source_drafter
+    monkeypatch.setattr(source_drafter, "available", lambda *_: True)
+    from labfactory import library
+    lab_id = _project_lab(store)
+    library.add(store, "Ana", "Zero the archive balance before use.", title="Archive balance worksheet", lab_id=lab_id)
+    resource = _procedure(store, "Draft a procedure to weigh samples with the archive balance worksheet")
+    item, = resource["library"]
+    assert item["scope"] == "lab" and item["document_id"].startswith("library:contributed-")
+
+
+def test_contributed_text_needs_two_matching_title_terms(store):
+    from labfactory import library
+    lab_id = _project_lab(store)
+    library.add(store, "Ana", "Zero the archive balance before use.", title="Archive balance worksheet", lab_id=lab_id)
+    assert "library" not in _procedure(store, "Draft a procedure for the balance")
+
+
+def test_another_labs_private_text_is_not_pinned(store):
+    from labfactory import library
+    _project_lab(store)
+    library.add(store, "Ana", "Private note.", source_id=CARY_ID, lab_id="other-lab")
+    resource = _procedure(store, CARY_OBJECTIVE)
+    assert "library" not in resource and resource["status"] == "needs_input"
+
+
+def test_no_library_text_leaves_the_investigation_unchanged(store):
+    _project_lab(store)
+    resource = _procedure(store, CARY_OBJECTIVE)
+    assert "library" not in resource and resource["status"] == "needs_input"
+    assert not any("document_id" in f for f in briefing.load(store, resource["id"])["reference_library"]["findings"])
+
+
+def test_library_failure_does_not_fail_the_investigation(store, monkeypatch):
+    import sqlite3
+    from labfactory import library
+    _project_lab(store)
+    library.add(store, "Ana", "Some text.", source_id=CARY_ID)
+
+    def broken(*args, **kwargs):
+        raise sqlite3.OperationalError("locked")
+    monkeypatch.setattr(library, "visible", broken)
+    resource = _procedure(store, CARY_OBJECTIVE)
+    assert "library" not in resource
+
+
+def test_new_app_never_pins_library_text(store):
+    from labfactory import library
+    _project_lab(store)
+    library.add(store, "Ana", "Honey moisture by refractometry.", source_id="ihc-2009-honey-moisture")
+    result = investigations.resolve(store, "R", request(
+        "proj", "Analyze the honey moisture readings by refractometry", kind="app"))
+    resource = result["resources"][-1]
+    assert "library" not in resource
+    assert not any("document_id" in r for r in resource.get("briefing", {}).get("references", []))
+
+
+@pytest.mark.parametrize("worker", [False, True], ids=["automatic", "worker"])
+def test_full_blob_retries_investigation_without_optional_pins(tmp_path, monkeypatch, worker):
+    import sqlite3
+    from contextlib import closing
+    from labfactory import blob_storage, library, source_drafter
+
+    # Small SQLite pages exercise the real page limit without a large seeded database.
+    path = tmp_path / "small-pages.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA page_size=512")
+        db.execute("VACUUM")
+
+    def seed(store):
+        _project_lab(store)
+        library.add(store, "R", "Instrument worksheet.", source_id=CARY_ID)
+        for number in range(3):
+            library.add(store, "R", "Signed worksheet.", title=f"Wavelength accuracy {number} " + "x" * 180)
+
+    _, initial = blob_storage._mutate(path.read_bytes(), seed, True)
+    objective = ("Ask a worker to draft a procedure. " if worker else "") + CARY_OBJECTIVE
+    req = request("proj", objective, kind="procedure")
+    monkeypatch.setattr(source_drafter, "available", lambda *_: True)
+
+    def create(store):
+        return investigations.resolve(store, "R", req)
+
+    full, with_pins = blob_storage._mutate(initial, create, True)
+    assert full["resources"][0]["library"]
+    _, required_only = blob_storage._mutate(initial, create, True, omit_optional_writes=True)
+    assert len(required_only) < len(with_pins)
+    monkeypatch.setattr(blob_storage, "MAX_BYTES", len(required_only))
+    result, saved = blob_storage._mutate(initial, create, True)
+    resource, = result["resources"]
+    assert "library" not in resource
+    assert resource["status"] == ("open" if worker else "needs_input")
+    assert resource["briefing"]["references"]
+    assert all("document_id" not in item for item in resource["briefing"]["references"])
+
+    def verify(store):
+        assert store.connection.execute("SELECT count(*) FROM work_orders").fetchone()[0] == 1
+        assert store.connection.execute("SELECT count(*) FROM procedure_author_jobs").fetchone()[0] == 0
+        assert library.pinned(store, resource["id"]) == []
+        assert briefing.summary(briefing.load(store, resource["id"])) == resource["briefing"]
+        return create(store)
+
+    cached, writeback = blob_storage._mutate(saved, verify, True)
+    assert cached == result
+    assert writeback is None
+
+    # Removing one more page prevents the mandatory investigation records from fitting.
+    monkeypatch.setattr(blob_storage, "MAX_BYTES", len(required_only) - 512)
+    attempts = []
+    def too_large(store):
+        attempts.append(store.omit_optional_writes)
+        return create(store)
+
+    with pytest.raises(sqlite3.OperationalError) as error:
+        blob_storage._mutate(initial, too_large, True)
+    assert error.value.sqlite_errorcode == sqlite3.SQLITE_FULL
+    assert attempts == [False, True]
+
+
+def _author_states(store):
+    return {r["id"]: r["author_state"] for r in investigations.resources(store, "proj") if r["kind"] == "procedure"}
+
+
+def _drafting_procedure(store):
+    from labfactory import library, workers
+    workers.seen(store, "Bench worker")
+    _project_lab(store)
+    library.add(store, "Ana", "Wavelength accuracy is checked with the internal filter.", source_id=CARY_ID)
+    order = _procedure(store, CARY_OBJECTIVE)["id"]
+    assert [r["status"] for r in investigations.resources(store, "proj") if r["id"] == order] == ["in_progress"]
+    return order
+
+
+def test_a_queued_draft_has_the_author_state_queued(store):
+    order = _drafting_procedure(store)
+    assert _author_states(store) == {order: "queued"}
+
+
+def test_a_leased_draft_has_the_author_state_running_until_the_lease_expires(store):
+    from labfactory import source_drafter
+    order = _drafting_procedure(store)
+    source_drafter.claim(store)
+    assert _author_states(store) == {order: "running"}
+    store.connection.execute("UPDATE procedure_author_jobs SET expires=unixepoch()-1")
+    assert _author_states(store) == {order: "queued"}
+
+
+def test_a_failed_attempt_leaves_a_draft_queued_and_the_limit_has_no_author_state(store, no_spacing):
+    from labfactory import source_drafter
+    order = _drafting_procedure(store)
+    for attempt in range(1, source_drafter.MAX_ATTEMPTS + 1):
+        source_drafter.fail(store, order, source_drafter.claim(store)["token"], "no model")
+        assert _author_states(store) == {order: None if attempt == source_drafter.MAX_ATTEMPTS else "queued"}
+    source_drafter.retry(store, order)
+    assert _author_states(store) == {order: "queued"}
+
+
+def test_a_written_draft_and_a_deterministic_procedure_have_no_author_state(store):
+    from labfactory import source_drafter
+    order = _drafting_procedure(store)
+    plain = _procedure(store, "Reference alignment")["id"]
+    assert plain != order and _author_states(store)[plain] is None
+    job = source_drafter.claim(store, order)
+    source_drafter.commit(store, order, job["token"], {
+        "candidate": {"needs_input": "Which filter?"}, "plan": [], "input_kind": None, "corrections": []})
+    assert _author_states(store) == {order: None, plain: None}

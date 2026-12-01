@@ -428,10 +428,21 @@ function showDraftSource(data) {
   const title = element("input");
   const text = element("textarea");
   text.rows = 4;
+  const source = element("select");
   const form = draftForm(draft.demo ? "Add example method and redraft" : "Save source and start a new draft", () =>
-    post("procedures/" + encodeURIComponent(order.id) + "/source", {title: title.value, text: text.value}));
+    post("procedures/" + encodeURIComponent(order.id) + "/source", {
+      title: title.value, text: text.value, ...(source.value ? {source_id: source.value} : {}),
+    }));
   const fields = [element("p", question)];
   if (!draft.demo) {
+    const suggestions = draft.suggested_sources || [];
+    if (suggestions.length) {
+      const label = element("label", "This text comes from");
+      label.htmlFor = source.id = "method-source";
+      source.add(new Option("Another source", ""));
+      for (const item of suggestions) source.add(new Option(item.title + " · " + item.locator, item.id));
+      fields.push(label, source);
+    }
     for (const [field, name, labelText] of [[title, "method-title", "Source title"], [text, "method-text", "Method passage"]]) {
       const label = element("label", labelText);
       label.htmlFor = field.id = name;
@@ -621,7 +632,57 @@ function modelSearchKey(value) {
   return value.toLowerCase().normalize("NFKD").replace(/[^\p{Letter}\p{Number}]/gu, "");
 }
 
-function sourceCard(source, number, choose) {
+function sourceTextForm(source, badge) {
+  const details = element("details", undefined, "source-version source-text");
+  const summary = element("summary", source.library_text ? "Revise source text" : "Add source text");
+  details.append(summary);
+  const form = element("form");
+  const label = element("label", "Source text");
+  const text = element("textarea");
+  text.rows = 6;
+  text.required = true;
+  label.htmlFor = text.id = "source-text-" + source.id;
+  const error = element("p", "", "form-error");
+  error.hidden = true;
+  const submit = element("button", "Save to library", "primary");
+  submit.type = "submit";
+  form.append(label, text, element("p", "Shared with every lab. Workers can cite it on new procedure work. Paste only text you may share.", "muted"), error, submit);
+  details.append(form);
+  // Search can omit the text badge when storage is unavailable. Always check on opening.
+  let loaded = false;
+  text.disabled = submit.disabled = true;
+  let loading = false;
+  details.addEventListener("toggle", async () => {
+    if (!details.open || loaded || loading) return;
+    loading = true;
+    formError(form, "");
+    try {
+      const {entries} = await api("library");
+      const entry = entries.find(item => item.source_id === source.id);
+      if (entry) {
+        text.value = (await api("library/" + encodeURIComponent(entry.id))).text;
+        summary.textContent = "Revise source text";
+        badge.hidden = false;
+      }
+      loaded = true;
+      text.disabled = submit.disabled = false;
+    } catch (failure) {
+      formError(form, failure.message);
+    } finally {
+      loading = false;
+    }
+  });
+  handleForm(form, async data => {
+    await post("library", {source_id: source.id, text: data.get("text") ?? text.value});
+    summary.textContent = "Revise source text";
+    badge.hidden = false;
+    if (form.isConnected) notify("Source text saved.");
+  });
+  text.name = "text";
+  return details;
+}
+
+function sourceCard(source, number, choose, editable) {
   const article = element("article", undefined, "source-card");
   article.id = "source-" + source.id;
   article.tabIndex = -1;
@@ -661,10 +722,16 @@ function sourceCard(source, number, choose) {
   definition(metadata, "Library record SHA-256", source.digest, "mono");
   details.append(element("summary", "Source details"), metadata);
   article.append(details);
+  if (source.library_text || editable) {
+    const badge = status("Text in library", "released");
+    badge.hidden = !source.library_text;
+    article.append(badge);
+    if (editable) article.append(sourceTextForm(source, badge));
+  }
   return article;
 }
 
-function sourceGroups(findings, choose) {
+function sourceGroups(findings, choose, editable = false) {
   const fragment = document.createDocumentFragment();
   for (const [kind, label] of Object.entries(sourceTypes)) {
     const sources = findings.filter(source => source.kind === kind);
@@ -673,7 +740,7 @@ function sourceGroups(findings, choose) {
     group.classList.add("source-group");
     group.dataset.kind = kind;
     const grid = element("div", undefined, "source-grid");
-    for (const source of sources) grid.append(sourceCard(source, findings.indexOf(source) + 1, choose));
+    for (const source of sources) grid.append(sourceCard(source, findings.indexOf(source) + 1, choose, editable));
     group.append(grid);
     fragment.append(group);
   }
@@ -891,12 +958,14 @@ function showReferenceLibrary(catalog, initial) {
       });
       pin.disabled = true;
       bar.append(typeFilter, count, draftLabel, pin);
-      results.append(bar, sourceGroups(data.findings, canPin ? (source, checked) => {
+      results.append(bar);
+      if (canPin) results.append(element("p", "Creating an order pins the current shared text for each selected source that has it.", "muted"));
+      results.append(sourceGroups(data.findings, canPin ? (source, checked) => {
         if (checked) selected.set(source.id, source.digest);
         else selected.delete(source.id);
         count.textContent = selected.size + (selected.size === 1 ? " source selected" : " sources selected");
         pin.disabled = selected.size === 0;
-      } : null));
+      } : null, true));
     } catch (error) {
       if (generation === page && revision === request) {
         results.replaceChildren(element("p", error.message, "form-error"));

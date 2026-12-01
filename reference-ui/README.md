@@ -2,18 +2,20 @@
 
 The research workspace is the frontend for Lab Factory. Start it from the repository root with `npm ci` and `npm start`. Open the address printed by the launcher. It serves the researcher UI, reviewer API and experiment archives from one origin and saves project records in SQLite.
 
-Use `npm start -- --database "/path/to/portal.sqlite3"` to open an existing local Lab Factory database, including one in another checkout. Use `--temporary` for an isolated session. Add `--drift-worker` to process queued stage plots with the signed-in local Codex worker.
+Use `npm start -- --database "/path/to/portal.sqlite3"` to open an existing local Lab Factory database, including one in another checkout. Use `--temporary` for an isolated session. Add `--worker` (the old `--drift-worker` still works as an alias) to run a local worker for queued work; `npm start` passes it.
 
 ## Work in a research project
 
 1. Open a project to see its hypothesis and the experiments testing it. You can edit the hypothesis or add one when creating a project.
 2. Choose **New experiment** and enter a question in **What are you investigating?**. You can also describe a task. Lab Factory checks the project's data, procedures and apps, reuses a relevant item or queues the requested work, and asks for clarification when needed.
 3. Open the experiment to see its question, finding, attached work and original requests. Use **Add work** to continue the same experiment. Record a finding in your own words, review a procedure, open an analysis app, or upload readings there. The project's resource library lets another experiment reuse the same material.
-4. Earlier investigations appear as individual experiments and keep their original links. You can give each one a short title. Offline app generation requires a running analysis worker. Source-authored procedure drafts use the backend's signed-in Codex CLI.
+4. Earlier investigations appear as individual experiments and keep their original links. You can give each one a short title. Offline app generation requires a running analysis worker.
+
+Starting an investigation queues a procedure draft and returns at once. The page updates by itself while the draft is prepared, and the draft view shows whether a drafting worker is connected (the draft itself reports it) and, after a failed attempt, that another is coming. A draft that fails three times shows the error and **Try drafting again**. `npm start` runs a local worker when a Codex CLI is installed. A hosted site needs a worker started with `labfactory worker` (see [lab-factory/docs/hosted.md](../lab-factory/docs/hosted.md)).
 
 Tabular intake can use a saved experiment and selected lab or project documents. Choose the permitted Python or MATLAB profile for a worker submission. Lab Factory records the verifier and checks the submitted calculation against the blind control. The temperature example exercises interpolation against a calibration table. Historical stage plots and unassigned tabular uploads can be added to a project from their detail view. Open **Registered lab context → Request a worker draft** in a project to prepare a source-grounded procedure request in the composer. A worker can ask for a missing passage before review.
 
-A request in an experiment (a new experiment or **Add work**) sends the skills enabled in **Skills** to the worker that authors new work: `start` skills go to procedure drafts, `result` and `repeat` skills go to analysis apps, and skills without a stage go to both. Lab Factory also matches the objective and the project's instruments against the reference library, and the experiment's attached work shows both under **Agent briefing**. Suggested sources are pointers; a worker cannot cite them until their text is added to the project.
+A request in an experiment (a new experiment or **Add work**) sends the skills enabled in **Skills** to the worker that authors new work: `start` skills go to procedure drafts, `result` and `repeat` skills go to analysis apps, and skills without a stage go to both. Lab Factory also matches the objective and the project's instruments against the reference library, and the experiment's attached work shows both under **Agent briefing**. Text added to the reference library is pinned to new procedure work and can be cited. Text you supply in answer to a worker's source question is kept for your lab and reused on later work. **Lab library** in a project's registered lab context lists it and lets you share an entry with all labs; sharing cannot be undone.
 
 Use the sidebar for work orders, analysis runs, references, lab context and agent access. Older simulated experiments remain available in **All experiments**. Skills and record review can also run against local example data.
 
@@ -30,6 +32,18 @@ Open **Evidence → Agent context by run** and expand a run. The worker’s rece
 If delivery fails, **Retry delivery** uses the same saved instructions and run ID. A completed receipt can be reopened after a refresh. The server stores completed receipts under `$XDG_STATE_HOME/lab-factory/skill-deliveries` (default `~/.local/state/lab-factory/skill-deliveries`), scoped to the local user. Older runs retain their original evidence. Built-in simulation checks are displayed separately from the worker’s response.
 
 See the [single-skill archive evaluation](evaluation/single-skill-archive/README.md) for the matched comparison.
+
+## Connectors
+
+The **Connectors** page is a list saved in this browser. It has two built-in entries, Lab notebook and Instrument archive, which are a name and a description only. A custom entry adds an HTTP address. Selecting an entry adds it to the agent context shown on a simulated experiment under **Evidence → Agent context by run**. That is all it does today:
+
+- Nothing calls a connector's address, and no connector fetches or imports anything.
+- The list is not sent to a worker. The local worker receives the objective, project, method, instrument, run mode and skills only.
+- Research projects, procedure drafts, analysis apps and stage plots do not read the list, and the Lab Factory backend has no connector routes or storage.
+
+The same holds for the coding harness setting on that page.
+
+Outside material reaches the backend in three other ways. Source text pasted into the reference library, or into a worker's source question, is stored once in the shared library and pinned to work orders. Readings are uploaded as CSV for a tabular analysis. Agents connect to the lab through the MCP endpoint listed under **Agent access**.
 
 ## Review supplied measurements
 

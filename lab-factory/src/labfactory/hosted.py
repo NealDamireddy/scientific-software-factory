@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 from urllib.parse import quote, urlsplit
 
 from starlette.applications import Starlette
@@ -18,8 +19,8 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import analysis_context, analysis_requests, first_draft, investigations, research_experiments, procedure_demo, procedure_drafts, source_drafter
-from . import b12_service, experiment_catalog, honey_service, reference_orders, references, tabular_service
+from . import analysis_context, analysis_requests, first_draft, investigations, research_experiments, procedure_demo, procedure_drafts, source_drafter, workers
+from . import b12_service, briefing, experiment_catalog, honey_service, library, reference_orders, references, tabular_service
 from .artifacts import render_artifact
 from .context import ContextError, experiment_from_dict, lab_from_dict, unique_fields
 from .hosted_auth import Access, PUBLIC_REVIEWER, SESSION_COOKIE, SESSION_SECONDS
@@ -163,6 +164,11 @@ def _details(store, id, submission=None, before_event=None):
         if order.kind == "procedure" and (draft := procedure_drafts.info(store, id)):
             page["draft"] = {**draft, "automatic": bool(store.connection.execute(
                 "SELECT 1 FROM automatic_procedures WHERE work_order_id=?", (id,)).fetchone())}
+            if not page["draft"]["automatic"] and not draft["demo"]:
+                sources = brief or (briefing.load(store, id) or {}).get("reference_library") or {}
+                page["draft"]["suggested_sources"] = [
+                    {key: source[key] for key in ("id", "title", "locator")} for source in sources.get("findings", [])
+                ]
             lab, experiment = orders.pinned_context(id)
         reports = {}
         if tabular_service.is_order(order) and before_event is None:
@@ -419,15 +425,7 @@ async def edit_experiment(request):
 async def investigate(request):
     actor = _reviewer(request)
     data = await _json_body(request)
-    result = await run_in_threadpool(run_store, lambda s: investigations.resolve(s, actor, data), write=True)
-    for item in result.get("resources", []):
-        if item["kind"] == "procedure" and not item["reused"] and item["status"] == "drafting":
-            pending = await run_in_threadpool(run_store, lambda s: first_draft.detail(s, item["id"]))
-            try:
-                await run_in_threadpool(source_drafter.complete, run_store, pending)
-            except source_drafter.DraftUnavailable as exc:
-                return _response({"error": str(exc), "order_id": item["id"]}, 503)
-    return _response(result)
+    return _response(await run_in_threadpool(run_store, lambda s: investigations.resolve(s, actor, data), write=True))
 
 
 async def procedures(request):
@@ -453,7 +451,7 @@ async def procedure_source(request):
         if store.connection.execute("SELECT 1 FROM automatic_procedures WHERE work_order_id=?", (request.path_params["id"],)).fetchone():
             raise WorkOrderError("Answer this automatic draft through its procedure detail.")
         return procedure_drafts.add_source(store, request.path_params["id"], reviewer,
-                                           data.get("title"), data.get("text"))
+                                           data.get("title"), data.get("text"), data.get("source_id"))
     return _response({"id": await run_in_threadpool(run_store, save, write=True)}, 201)
 
 
@@ -471,12 +469,35 @@ async def automatic_procedure(request):
             return first_draft.start(store, reviewer, data)
         return first_draft.answer(store, reviewer, order_id, data)
 
-    pending = await run_in_threadpool(run_store, write, write=True)
-    try:
-        result = await run_in_threadpool(source_drafter.complete, run_store, pending)
-    except source_drafter.DraftUnavailable as exc:
-        return _response({"error": str(exc), "order_id": pending["order"]["id"], "state": "drafting"}, 503)
+    result = await run_in_threadpool(run_store, write, write=True)
     return _response(result, 202 if result["state"] == "drafting" else 201)
+
+
+async def procedure_retry(request):
+    _reviewer(request)
+    if await _json_body(request):
+        raise HTTPException(400, "Retry a draft with an empty JSON object.")
+    order_id = request.path_params["id"]
+
+    def retry(store):
+        author = source_drafter.job_state(store, order_id)
+        if author is None:
+            raise NotFound("This draft has no author job.")
+        if author["state"] != "failed":
+            raise WorkOrderError("This draft has not failed.")
+        source_drafter.retry(store, order_id)
+        return first_draft.detail(store, order_id)
+
+    return _response(await run_in_threadpool(run_store, retry, write=True))
+
+
+async def connected_workers(request):
+    _reviewer(request)
+
+    def read(store):
+        return {"workers": workers.active(store), "connected": workers.any_active(store)}
+
+    return _response(await run_in_threadpool(run_store, read))
 
 
 async def honey_catalog(request):
@@ -532,7 +553,55 @@ async def reference_search(request):
     _reviewer(request)
     instrument = request.query_params.get("instrument", "all")
     objective = request.query_params.get("q", "")
-    return _response(await run_in_threadpool(references.search, instrument, objective))
+    result = await run_in_threadpool(references.search, instrument, objective)
+    ids = [finding["id"] for finding in result["findings"]]
+    try:
+        shared = await run_in_threadpool(run_store, lambda store: library.visible(store, None, ids)) if ids else {}
+    except (HostedStorageError, sqlite3.DatabaseError):
+        shared = {}  # The text badge is optional: the search itself must still work.
+    if shared:
+        result = {**result, "findings": [{**f, "library_text": True} if f["id"] in shared else f
+                                         for f in result["findings"]]}
+    return _response(result)
+
+
+def _entry_id(request):
+    value = request.path_params["entry_id"]
+    if not value.isascii() or not value.isdigit() or int(value) < 1:
+        raise NotFound("Library entry not found")
+    return int(value)
+
+
+async def library_entries(request):
+    reviewer = _reviewer(request)
+    if request.method == "GET":
+        lab_id = request.query_params.get("lab_id")
+        return _response({"entries": await run_in_threadpool(run_store, lambda store: library.latest(store, lab_id))})
+    data = await _json_body(request)
+    text, extra = data.get("text"), set(data) - {"text", "source_id", "title", "lab_id"}
+    if extra or not isinstance(text, str) or any(
+            key in data and not isinstance(data[key], str) for key in ("source_id", "title", "lab_id")):
+        raise ContextError("Send text and optionally a source_id, title and lab_id, all as text.")
+    entry = await run_in_threadpool(run_store, lambda store: library.add(
+        store, reviewer, text, source_id=data.get("source_id"), title=data.get("title"),
+        lab_id=data.get("lab_id")), write=True)
+    return _response(entry, 201)
+
+
+async def library_entry(request):
+    _reviewer(request)
+    entry_id = _entry_id(request)
+    return _response(await run_in_threadpool(run_store, lambda store: library.get(store, entry_id)))
+
+
+async def library_share(request):
+    reviewer = _reviewer(request)
+    entry_id = _entry_id(request)
+    data = await _json_body(request)
+    if set(data) != {"lab_id"} or not isinstance(data["lab_id"], str):
+        raise ContextError("Choose an entry from this lab.")
+    return _response(await run_in_threadpool(
+        run_store, lambda store: library.share(store, reviewer, entry_id, data["lab_id"]), write=True))
 
 
 async def reference_order(request):
@@ -748,6 +817,8 @@ reviewer_api = Starlette(routes=[
     Route("/api/context/{kind}", context_put, methods=["POST"]), Route("/api/example", example, methods=["POST"]),
     Route("/api/references", reference_catalog), Route("/api/references/search", reference_search),
     Route("/api/references/orders", reference_order, methods=["POST"]),
+    Route("/api/library", library_entries, methods=["GET", "POST"]),
+    Route("/api/library/{entry_id}", library_entry), Route("/api/library/{entry_id}/share", library_share, methods=["POST"]),
     Route("/api/analysis", analysis_catalog), Route("/api/analysis/orders", analysis_create, methods=["POST"]),
     Route("/api/analysis/drift", stage_requests, methods=["GET", "POST"]),
     Route("/api/analysis/drift/{id}", stage_requests),
@@ -769,6 +840,8 @@ reviewer_api = Starlette(routes=[
     Route("/api/procedure-drafts", automatic_procedure, methods=["GET", "POST"]),
     Route("/api/procedure-drafts/{id}", automatic_procedure, methods=["GET"]),
     Route("/api/procedure-drafts/{id}/answers", automatic_procedure, methods=["POST"]),
+    Route("/api/procedure-drafts/{id}/retry", procedure_retry, methods=["POST"]),
+    Route("/api/workers", connected_workers, methods=["GET"]),
     Route("/api/honey", honey_catalog), Route("/api/honey/orders", honey_create, methods=["POST"]),
     Route("/api/honey/orders/{id}", honey_order),
     Route("/api/honey/orders/{id}/run", honey_run, methods=["POST"]),
@@ -795,8 +868,8 @@ def research_access(api, origin):
 
     async def routed(scope, receive, send):
         path = scope.get("path", "")
-        if scope["type"] == "http" and (path in ("/api/experiments", "/api/research-projects", "/api/investigations") or any(
-            path == base or path.startswith(base + "/") for base in ("/api/analysis/apps", "/api/procedure-drafts", "/api/research-experiments")
+        if scope["type"] == "http" and (path in ("/api/experiments", "/api/research-projects", "/api/investigations", "/api/workers") or any(
+            path == base or path.startswith(base + "/") for base in ("/api/analysis/apps", "/api/procedure-drafts", "/api/research-experiments", "/api/library")
         )):
             await cors({**scope, "research_origin": origin}, receive, send)
         else:

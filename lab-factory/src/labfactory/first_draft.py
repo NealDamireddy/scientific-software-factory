@@ -4,7 +4,7 @@ from dataclasses import asdict, replace
 import json
 import re
 
-from . import briefing, method_drafter, procedure_drafts, source_drafter
+from . import briefing, library, method_drafter, procedure_drafts, source_drafter, workers
 from .artifacts import parse_artifact
 from .checks import check_artifact
 from .context import ContextError, Lab, canonical_digest, canonical_json, experiment_from_dict, lab_from_dict
@@ -76,22 +76,29 @@ def detail(store, order_id):
         method_gap = row["question_step"] is not None or not (exp.documents or lab.documents)
     else:
         method_gap = input_kind == "missing_method_detail"
+    references = (briefing.load(store, order_id) or {}).get("reference_library") or {}
+    findings = references.get("findings", [])
     if question and method_gap:
         # Keep library pointers out of the submitted artifact and subsequent independent assessments.
-        library = (briefing.load(store, order_id) or {}).get("reference_library", {})
-        findings = library.get("findings", [])
         if findings and not any(f["locator"] in question and f["title"] in question for f in findings):
             source = findings[0]
             question += f" A possible source for the passage is {source['title']} ({source['locator']})."
+    claimant = store.connection.execute("SELECT worker FROM procedure_author_claims WHERE work_order_id=?",
+                                        (order_id,)).fetchone()
     return {
         "decision_evidence": json.loads(assessment["plan"]) if assessment and assessment["plan"] else [],
         "input_kind": input_kind,
         "documents": [{"id": d.id, "title": d.title, "kind": d.kind} for d in (*exp.documents, *lab.documents)],
         "order": asdict(order), "state": state, "question": question,
+        "author": source_drafter.job_state(store, order_id),
+        "worker_connected": workers.any_active(store) if state == "drafting" else None,
+        "drafted_by": claimant["worker"] if claimant else None,
         "question_step": None if row["question_step"] is None else row["question_step"] + 1,
         "previous_order": linked["previous_order"], "next_order": linked["next_order"],
         "submission": asdict(submission) if submission else None,
         "sources": sources,
+        "suggested_sources": [{"id": f["id"], "title": f["title"], "locator": f["locator"]}
+                              for f in findings],
     }
 
 
@@ -121,8 +128,13 @@ def _register_author(store, order, actor, data, fingerprint):
 def _compile(store, order, actor, data, fingerprint, document_id, *, previous_plan=None, replace_at=None):
     orders = WorkOrders(store)
     lab, experiment = orders.pinned_context(order.id)
-    if document_id is None and (lab.documents or experiment.documents) and not method_drafter.applicable_methods(lab, experiment):
-        return _register_author(store, order, actor, data, fingerprint)
+    documents = (*lab.documents, *experiment.documents)
+    if document_id is None and documents and not method_drafter.applicable_methods(lab, experiment):
+        # The stored experiment excludes added library pins, including when native IDs use the same prefix.
+        stored, _ = store.get_experiment(order.experiment_id, order.experiment_revision)
+        # Pinned library text alone does not justify queueing a draft when no worker is connected.
+        if lab.documents or stored.documents or source_drafter.available(store):
+            return _register_author(store, order, actor, data, fingerprint)
     method, question = method_drafter.select_method(lab, experiment, document_id)
     plan = []
     if method:
@@ -164,7 +176,7 @@ def _compile(store, order, actor, data, fingerprint, document_id, *, previous_pl
     return detail(store, order.id)
 
 
-def start(store, actor, data):
+def start(store, actor, data, *, library_entries=()):
     keys = set(data) - {"request_id", "method_id"}
     if keys not in ({"experiment_id"}, {"lab", "experiment"}):
         raise ContextError("Supply experiment_id or a lab and experiment context snapshot.")
@@ -196,12 +208,13 @@ def start(store, actor, data):
             store.put_experiment(experiment, allow_unassigned=True)
             experiment_id = experiment.id
         order = procedure_drafts.create(store, experiment_id, actor)
+        library.pin(store, order.id, list(library_entries))
         return _compile(store, order, actor, data, fingerprint, method_id)
 
 
 def answer(store, actor, order_id, data):
     keys = set(data) - {"request_id"}
-    if keys not in ({"title", "text"}, {"method_id"}):
+    if keys not in ({"title", "text"}, {"title", "text", "source_id"}, {"method_id"}):
         raise ContextError("Supply a source title and text, or select a pinned method_id.")
     method_id = _text(data, "method_id") if "method_id" in data else None
     with store.transaction():
@@ -224,7 +237,8 @@ def answer(store, actor, order_id, data):
                 raise ContextError(problem)
             new = procedure_drafts.create(store, exp.id, actor, previous=order_id)
             return _compile(store, new, actor, data, fingerprint, method_id)
-        new_id = procedure_drafts.add_source(store, order_id, actor, _text(data, "title"), data["text"])
+        new_id = procedure_drafts.add_source(store, order_id, actor, _text(data, "title"), data["text"],
+                                          data.get("source_id"))
         if parent.worker == source_drafter.WORKER:
             return _register_author(store, orders.get(new_id), actor, data, fingerprint)
         _, revised = orders.pinned_context(new_id)
