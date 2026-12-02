@@ -148,7 +148,8 @@ function experimentStatus(experiment: Experiment) {
     case "in_progress":
       if (item.kind !== "procedure") return "A worker is building your analysis app.";
       return item.automatic ? (item.author_state === "running" ? "A worker is drafting your procedure." : "Your procedure is queued for drafting.") : "A worker is writing your procedure.";
-    case "finding_sources": return "A worker is looking for published methods for your procedure.";
+    case "finding_sources":
+      return item.author_state === "running" ? "A worker is looking for published methods for your procedure." : "Waiting for a worker to look for sources.";
     case "in_review": return item.source_tier === 4 ? "Your procedure draft is unsourced and needs sign-off for each step." : subject + (item.kind === "procedure" ? " draft" : "") + " is ready for review.";
     case "released":
     case "ready": return subject + " is ready to use.";
@@ -313,7 +314,7 @@ function ExperimentRecord({experiment, inventory, open, onAddWork, save, refresh
 }
 
 const inventoryPending = (inventory: Inventory) => inventory.experiments.some(e =>
-  e.resources.some(r => ["drafting", "open", "in_progress"].includes(r.status || "")));
+  e.resources.some(r => ["finding_sources", "drafting", "open", "in_progress"].includes(r.status || "")));
 
 export function ProjectInvestigations({ projectId, active, open, compose, onAddWork, onChange, simulatedExperiments }: RecordProps) {
   const {data, error, refresh} = useRead<Inventory>("research-projects?project=" + encodeURIComponent(projectId), inventoryPending);
