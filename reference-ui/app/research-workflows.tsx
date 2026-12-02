@@ -325,14 +325,36 @@ export function AppDetail({ id, embedded = false }: { id: string; embedded?: boo
   );
 }
 
-const draftPending = (draft: Procedure) => draftStatus(draft.state, draft.author ?? null, true).polling;
+export function SourceConnectors() {
+  const { data, error } = useRead<{ enabled: boolean; web: boolean; connectors: string[] }>("method-sources");
+  return (
+    <section className="ws-agent-context">
+      <h3>Method sources</h3>
+      <Notice error={error} />
+      {data && !data.enabled && <p>Source finding is available in local workspaces.</p>}
+      {data?.enabled && (
+        <>
+          {data.connectors.length > 0
+            ? <ul>{data.connectors.map((name) => <li key={name}>{name}</li>)}</ul>
+            : <p>No source connectors are active.</p>}
+          <p>{data.web ? "Web search is on." : "Web search is off."}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+const draftPending = (draft: Procedure) => draftStatus(draft.state, draft.author ?? null, true, draft.source_tier).polling;
+
+// Only http(s) origins become links; anything else is shown as text.
+const safeOrigin = (origin: string) => /^https?:\/\//i.test(origin);
 
 export function DraftDetail({ id, open, embedded = false, onChange }: {
   id: string; open: (id: string) => void; embedded?: boolean; onChange?: () => void;
 }) {
   const path = endpoints.procedures + "/" + encodeURIComponent(id);
   const { data, error, refresh } = useRead<Procedure>(path, draftPending);
-  const status = data ? draftStatus(data.state, data.author ?? null, data.worker_connected ?? undefined) : undefined;
+  const status = data ? draftStatus(data.state, data.author ?? null, data.worker_connected ?? undefined, data.source_tier) : undefined;
   const [retryError, setRetryError] = useState("");
   const [retrying, setRetrying] = useState(false);
   // A successful retry reads the draft again, which replaces `data` and ends the wait.
@@ -354,6 +376,9 @@ export function DraftDetail({ id, open, embedded = false, onChange }: {
   const [text, setText] = useState("");
   const [method, setMethod] = useState("");
   const [sourceId, setSourceId] = useState("");
+  const [ownTitle, setOwnTitle] = useState("");
+  const [ownText, setOwnText] = useState("");
+  const unsourced = data?.state === "in_review" && data.source_tier === 4;
   return (
     <>
       {!embedded && <Header title={data?.order.objective || "Procedure draft"} refresh={refresh}/>}
@@ -418,6 +443,39 @@ export function DraftDetail({ id, open, embedded = false, onChange }: {
                 ))}
               </ol>
             </>
+          )}
+          {!!data.attached_sources?.length && (
+            <>
+              <h2>Attached sources</h2>
+              <ul>
+                {data.attached_sources.map((src, index) => (
+                  <li key={index}>
+                    {safeOrigin(src.origin)
+                      ? <a href={src.origin} target="_blank" rel="noopener noreferrer">{src.title}</a>
+                      : src.title}
+                    {" · "}{src.connector} · {src.licence}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {(data.state === "finding_sources" || unsourced) && (
+            <WriteForm
+              path={path + "/sources"}
+              fields={{ title: ownTitle.trim(), text: ownText.trim() }}
+              submitLabel={unsourced ? "Attach source and redraft" : "Use this method"}
+              onSaved={open}
+            >
+              <h3>{unsourced ? "Attach a source instead" : "Supply the method yourself"}</h3>
+              <label>
+                Source title
+                <input required value={ownTitle} onChange={(e) => setOwnTitle(e.target.value)} />
+              </label>
+              <label>
+                Method passage
+                <textarea required maxLength={6000} value={ownText} onChange={(e) => setOwnText(e.target.value)} />
+              </label>
+            </WriteForm>
           )}
           {data.sources.length > 0 && (
             <details>

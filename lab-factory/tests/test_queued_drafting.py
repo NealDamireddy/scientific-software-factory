@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
-from labfactory import decision_evidence, paper_review, source_drafter, workers
+from labfactory import decision_evidence, paper_review, source_drafter, sourcing, workers
 from labfactory.context import Document
 from labfactory.hosted import application
 from labfactory.hosted_auth import password_hash, token_digest
@@ -174,6 +174,15 @@ def test_workers_endpoint_lists_connected_workers(api, monkeypatch):
     assert [w["worker"] for w in body["workers"]] == ["Bench worker"]
     require_a_session(monkeypatch)
     assert api.get("/api/workers").status_code == 401
+
+
+def test_method_sources_endpoint_reports_the_connectors(api, monkeypatch):
+    monkeypatch.setattr(sourcing, "enabled", lambda: True)
+    monkeypatch.setattr(sourcing, "web_enabled", lambda: False)
+    monkeypatch.setattr(sourcing, "connector_labels", lambda: ["Europe PMC"])
+    assert api.get("/api/method-sources").json() == {"enabled": True, "web": False, "connectors": ["Europe PMC"]}
+    require_a_session(monkeypatch)
+    assert api.get("/api/method-sources").status_code == 401
 
 
 def test_no_route_reaches_the_model(api, monkeypatch, finish_drafts):

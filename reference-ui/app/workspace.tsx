@@ -51,7 +51,7 @@ import {
   workerSkills,
 } from "./extension-model";
 import { LabOperations, labViews } from "./lab-operations";
-import ResearchWorkflows, { useRead } from "./research-workflows";
+import ResearchWorkflows, { SourceConnectors, useRead } from "./research-workflows";
 import { apiUrl, researchRequest } from "./research-api";
 import { RecordNote, ProjectSources, useProjectSources, type AnalysisSources, ProjectInvestigations, RegisteredLibrary, type ResearchExperimentSummary, type Question, type Project } from "./project-investigations";
 import ExperimentDetail from "./experiment-detail";
@@ -1400,6 +1400,7 @@ export default function Workspace() {
             value={saved.extensions}
             onChange={(extensions) => update({ extensions })}
           />
+          <SourceConnectors />
           <section className="ws-agent-context">
             <h3>Coding agent handoff</h3>
             <p>
