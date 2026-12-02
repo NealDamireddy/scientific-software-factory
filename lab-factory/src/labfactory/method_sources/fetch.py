@@ -206,6 +206,56 @@ def _pdf_text(body: bytes) -> str:
         raise FetchRefused("Could not read the PDF.") from exc
 
 
+_TITLE_MAX = library.MAX_TITLE
+
+
+class _TitleParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.title: list[str] = []
+        self.og_title: str | None = None
+        self._in_title = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "title":
+            self._in_title = True
+        elif tag == "meta" and self.og_title is None:
+            attributes = dict(attrs)
+            if (attributes.get("property") or "").lower() == "og:title" and attributes.get("content"):
+                self.og_title = attributes["content"]
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title.append(data)
+
+
+def _clean_title(title: str | None) -> str | None:
+    title = " ".join((title or "").split())
+    return title[:_TITLE_MAX].rstrip() or None
+
+
+def extract_title(content_type: str, body: bytes) -> str | None:
+    """The document's own title (HTML og:title or <title>, PDF info Title), or None."""
+    if content_type == "text/html":
+        parser = _TitleParser()
+        parser.feed(body.decode("utf-8", errors="replace"))
+        parser.close()
+        return _clean_title(parser.og_title) or _clean_title("".join(parser.title))
+    if content_type == "application/pdf":
+        from pypdf import PdfReader
+
+        try:
+            title = PdfReader(io.BytesIO(body)).metadata.title
+        except Exception:  # malformed or metadata-less PDFs simply have no title
+            return None
+        return _clean_title(title if isinstance(title, str) else None)
+    return None
+
+
 def _tidy(text: str) -> str:
     text = "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
     return re.sub(r"\n{3,}", "\n\n", text).strip()

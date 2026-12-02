@@ -335,3 +335,32 @@ def test_ipv6_literal_host_header_is_bracketed():
 
     f.fetch_url(client(handler), "https://[2606:4700:4700::1111]:8443/", resolve=resolver({}, "2606:4700:4700::1111"))
     assert seen[0].headers["host"] == "[2606:4700:4700::1111]:8443"
+
+
+def test_extract_title_html_prefers_og_title_and_unescapes():
+    html = b"<html><head><title>Plain</title><meta property='og:title' content='UV  &amp; Caffeine'></head></html>"
+    assert f.extract_title("text/html", html) == "UV & Caffeine"
+
+
+def test_extract_title_html_collapses_whitespace_and_caps_length():
+    assert f.extract_title("text/html", b"<title>\n  A\n   B </title>") == "A B"
+    long = b"<title>" + b"x" * 400 + b"</title>"
+    assert len(f.extract_title("text/html", long)) == library.MAX_TITLE
+
+
+def test_extract_title_none_when_absent_or_other_type():
+    assert f.extract_title("text/html", b"<p>no title</p>") is None
+    assert f.extract_title("text/plain", b"<title>x</title>") is None
+    assert f.extract_title("application/pdf", b"not a pdf") is None
+
+
+def test_extract_title_pdf_info_title():
+    w = PdfWriter()
+    w.add_blank_page(width=200, height=200)
+    buf = io.BytesIO()
+    w.write(buf)
+    assert f.extract_title("application/pdf", buf.getvalue()) is None
+    w.add_metadata({"/Title": "UV Determination of Caffeine"})
+    buf = io.BytesIO()
+    w.write(buf)
+    assert f.extract_title("application/pdf", buf.getvalue()) == "UV Determination of Caffeine"

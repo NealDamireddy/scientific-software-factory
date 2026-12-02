@@ -20,6 +20,7 @@ NAME = "europepmc"
 KIND = "paper"
 BASE = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 _METHOD_TITLE = re.compile(r"(?i)method|material|procedure|experimental")
+_DOCTYPE = re.compile(rb"<!DOCTYPE[^>\[]*([>\[])")
 _TAG = re.compile(r"<[^>]+>")
 _SNIPPET_CHARS = 300
 
@@ -74,8 +75,11 @@ def fetch(client: httpx.Client, candidate_id: str) -> SourceText:
     response = client.get(f"{BASE}/{candidate_id}/fullTextXML", timeout=CONNECTOR_TIMEOUT)
     response.raise_for_status()
     body = response.content
-    if b"<!DOCTYPE" in body or b"<!ENTITY" in body:
-        raise ValueError("Refusing XML with a DTD")
+    # Real responses start with a public JATS DOCTYPE; expat never fetches it. Only an internal subset
+    # or entity declarations (entity expansion) are dangerous.
+    doctype = _DOCTYPE.search(body)
+    if b"<!ENTITY" in body or (doctype is not None and doctype.group(1) == b"["):
+        raise ValueError("Refusing XML with an internal DTD subset or entities")
     root = ET.fromstring(body)
     title = _squash(_text_of(root.find(".//article-meta/title-group/article-title"))) or candidate_id
     lines = [title]

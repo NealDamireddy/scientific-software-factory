@@ -58,10 +58,23 @@ def test_europepmc_fetch_keeps_methods_sections_only():
     assert source.retrieved_at.endswith("Z")
 
 
-def test_europepmc_fetch_rejects_dtd_and_bad_id():
-    xml = b'<?xml version="1.0"?><!DOCTYPE a [<!ENTITY x "y">]><article/>'
+def test_europepmc_fetch_accepts_public_jats_doctype():
+    assert fixture("europepmc_fulltext.xml").lstrip().split(b"\n", 2)[1].startswith(b"<!DOCTYPE article PUBLIC")
+    source = europepmc.fetch(client(lambda r: httpx.Response(200, content=fixture("europepmc_fulltext.xml"))), "PMC1")
+    assert "Degas the sample" in source.text
+
+
+@pytest.mark.parametrize("xml", [
+    b'<?xml version="1.0"?><!DOCTYPE a [<!ELEMENT a ANY>]><a/>',
+    b'<?xml version="1.0"?><!DOCTYPE a [<!ENTITY x "y">]><a>&x;</a>',
+    b'<?xml version="1.0"?><!DOCTYPE a SYSTEM "a.dtd"><a>&x;</a><!ENTITY x "y">',
+])
+def test_europepmc_fetch_refuses_internal_subset_and_entities(xml):
     with pytest.raises(ValueError):
         europepmc.fetch(client(lambda r: httpx.Response(200, content=xml)), "PMC1")
+
+
+def test_europepmc_fetch_rejects_bad_id():
     with pytest.raises(ValueError):
         europepmc.fetch(client(lambda r: httpx.Response(200)), "../etc")
 

@@ -206,7 +206,8 @@ def _download(pick, connectors, client_factory, resolve) -> SourceText:
         if pick["connector"] == WEB:
             fetched = fetch.fetch_url(client, pick["url"], resolve=resolve)
             text = fetch.extract_text(fetched.content_type, fetched.body)
-            source = SourceText(connector=WEB, title=pick["title"], url=pick["url"], licence=None,
+            source = SourceText(connector=WEB, title=fetch.extract_title(fetched.content_type, fetched.body) or pick["title"],
+                                url=pick["url"], licence=None,
                                 kind="paper" if fetched.content_type == "application/pdf" else "note", text=text,
                                 retrieved_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         else:

@@ -60,7 +60,8 @@ def web_client():
     def handler(request):
         if request.headers["host"] == "methods.example":
             return httpx.Response(200, headers={"content-type": "text/html"},
-                                  content=b"<html><body><p>Filter transmittance method.</p></body></html>")
+                                  content=b"<html><head><title>Filter  Transmittance Method</title></head>"
+                                          b"<body><p>Filter transmittance method.</p></body></html>")
         return httpx.Response(404)
     return httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False)
 
@@ -190,8 +191,8 @@ def test_web_pick_attaches_at_tier3(job):
     result = _submit(job, 3, [found["candidates"][0]["candidate_id"]], client_factory=web_client)
     assert result == {"attached": 1, "stage": "authoring", "source_tier": 3}
     entry = run_store(lambda s: dict(s.connection.execute(
-        "SELECT kind, origin FROM library_entries").fetchone()))
-    assert entry == {"kind": "note", "origin": WEB_URL}
+        "SELECT kind, origin, title FROM library_entries").fetchone()))
+    assert entry == {"kind": "note", "origin": WEB_URL, "title": "Filter Transmittance Method"}
 
 
 def _input_kind(order_id):
