@@ -46,6 +46,9 @@ def _parser() -> argparse.ArgumentParser:
         review.add_argument("--by", required=True, metavar="NAME")
         if decision == "reject":
             review.add_argument("--reason", required=True)
+        else:
+            review.add_argument("--signoff", action="append", metavar="STEP[:NOTE]",
+                                help="confirm an unsourced step (1-based), with an optional note; repeat for each step")
     requeue = wo.add_parser("requeue")
     requeue.add_argument("id")
     requeue.add_argument("--claim", type=int, required=True, metavar="CLAIM_ID")
@@ -189,6 +192,21 @@ def _show(orders: WorkOrders, id: str) -> str:
     return "\n".join(lines)
 
 
+def _signoffs(values: list[str] | None) -> list[dict] | None:
+    """Parse repeated --signoff STEP[:NOTE] values into approval sign-offs."""
+    if values is None:
+        return None
+    signoffs = []
+    for value in values:
+        step, has_note, note = value.partition(":")
+        try:
+            number = int(step)
+        except ValueError:
+            raise WorkOrderError(f"--signoff takes STEP[:NOTE], got {value!r}") from None
+        signoffs.append({"step": number, **({"note": note} if has_note else {})})
+    return signoffs
+
+
 def _operate(args, store: Store) -> None:
     if args.group == "draft":
         from . import procedure_demo, procedure_drafts
@@ -237,7 +255,7 @@ def _operate(args, store: Store) -> None:
         print()
         sys.stdout.write(document.text)
     elif args.command == "approve":
-        order = orders.approve(args.id, args.by, args.submission)
+        order = orders.approve(args.id, args.by, args.submission, _signoffs(args.signoff))
         print(f"{order.id} released: submission {args.submission} by {args.by}")
     elif args.command == "reject":
         order = orders.reject(args.id, args.by, args.submission, args.reason)

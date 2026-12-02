@@ -234,7 +234,8 @@ def render_step(step: ProcedureStep) -> list[str]:
 def render_procedure(procedure: Procedure) -> str:
     sections = []
     for index, step in enumerate(procedure.steps, start=1):
-        lines = [f"Step {index}", *(f"  {line}" for line in render_step(step))]
+        heading = f"Step {index} [unsourced: needs reviewer sign-off]" if step.unsourced else f"Step {index}"
+        lines = [heading, *(f"  {line}" for line in render_step(step))]
         sections.append("\n".join(lines))
     return "\n\n".join(sections)
 

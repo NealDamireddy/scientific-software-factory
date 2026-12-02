@@ -186,10 +186,11 @@ def _acquire(store, order_id, token):
         """UPDATE procedure_author_jobs SET token=?, expires=unixepoch()+?
            WHERE work_order_id=? AND (token IS NULL OR expires < unixepoch())
            AND NOT EXISTS (SELECT 1 FROM submissions WHERE work_order_id=?)
+           AND NOT EXISTS (SELECT 1 FROM procedure_drafts WHERE previous_order=?)
            AND COALESCE((SELECT attempts FROM procedure_author_failures WHERE work_order_id=?), 0) < ?
            AND COALESCE((SELECT unixepoch(updated_at) FROM procedure_author_failures WHERE work_order_id=?), 0)
                + ? <= unixepoch()""",
-        (token, TIMEOUT * 16 + 60, order_id, order_id, order_id, MAX_ATTEMPTS, order_id, RETRY_AFTER))
+        (token, TIMEOUT * 16 + 60, order_id, order_id, order_id, order_id, MAX_ATTEMPTS, order_id, RETRY_AFTER))
     return (job["stage"], job["source_tier"], work) if changed.rowcount == 1 else None
 
 
@@ -351,12 +352,14 @@ def author_unsourced(lab, exp, context):
 
 
 def next_job(store, skip=()):
-    """The oldest order whose draft is free to claim: not leased, not failed, not failed again too recently."""
+    """The oldest order whose draft is free to claim: not leased, not superseded by a successor (a source was
+    attached instead), not failed, not failed again too recently."""
     rows = store.connection.execute(
         """SELECT j.work_order_id FROM procedure_author_jobs j JOIN work_orders o ON o.id = j.work_order_id
            LEFT JOIN procedure_author_failures f ON f.work_order_id = j.work_order_id
            WHERE (j.token IS NULL OR j.expires < unixepoch())
            AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.work_order_id = j.work_order_id)
+           AND NOT EXISTS (SELECT 1 FROM procedure_drafts d WHERE d.previous_order = j.work_order_id)
            AND COALESCE(f.attempts, 0) < ?
            AND COALESCE(unixepoch(f.updated_at), 0) + ? <= unixepoch()
            ORDER BY o.rowid LIMIT ?""", (MAX_ATTEMPTS, RETRY_AFTER, len(skip) + 1)).fetchall()

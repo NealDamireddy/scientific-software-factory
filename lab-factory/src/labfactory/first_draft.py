@@ -233,6 +233,28 @@ def start(store, actor, data, *, library_entries=()):
         return _compile(store, order, actor, data, fingerprint, method_id)
 
 
+def attach_source(store, actor, order_id, data):
+    """Draft from a method the researcher or reviewer supplies, while sources are being searched for or in place
+    of an unsourced draft. The successor goes straight to authoring with that text as its pinned source."""
+    if set(data) - {"request_id"} not in ({"title", "text"}, {"title", "text", "source_id"}):
+        raise ContextError("Supply a source title and text, and optionally a library source_id.")
+    with store.transaction():
+        fingerprint, cached = _cached(store, actor, data, order_id)
+        if cached:
+            return detail(store, cached)
+        current = detail(store, order_id)
+        if not (current["state"] == "finding_sources" or (
+                current["state"] == "in_review" and current["source_tier"] == procedure_drafts.UNSOURCED_TIER)):
+            raise WorkOrderError("This draft is not waiting for a source.")
+        # The job row stays, since claims and decision evidence reference it. Clearing its lease voids any
+        # worker's sourcing token, and source_drafter never leases an order that has a successor.
+        store.connection.execute("UPDATE procedure_author_jobs SET token=NULL, expires=NULL WHERE work_order_id=?",
+                                 (order_id,))
+        new_id = procedure_drafts.add_source(store, order_id, actor, _text(data, "title"), data["text"],
+                                             data.get("source_id"), require_question=False)
+        return _register_author(store, WorkOrders(store).get(new_id), actor, data, fingerprint)
+
+
 def answer(store, actor, order_id, data):
     keys = set(data) - {"request_id"}
     if keys not in ({"title", "text"}, {"title", "text", "source_id"}, {"method_id"}):

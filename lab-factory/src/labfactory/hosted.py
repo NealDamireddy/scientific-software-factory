@@ -474,6 +474,15 @@ async def automatic_procedure(request):
     return _response(result, 202 if result["state"] in ("drafting", "finding_sources") else 201)
 
 
+async def procedure_draft_source(request):
+    reviewer = _reviewer(request)
+    data = await _json_body(request)
+    order_id = request.path_params["id"]
+    result = await run_in_threadpool(
+        run_store, lambda store: first_draft.attach_source(store, reviewer, order_id, data), write=True)
+    return _response(result, 202 if result["state"] in ("drafting", "finding_sources") else 201)
+
+
 async def procedure_retry(request):
     _reviewer(request)
     if await _json_body(request):
@@ -689,9 +698,9 @@ async def decide(request):
     number = data.get("submission")
     if type(number) is not int or number < 1:
         raise HTTPException(400, "Provide a positive submission number.")
-    if action == "approve" and set(data) == {"submission"}:
+    if action == "approve" and set(data) in ({"submission"}, {"submission", "signoffs"}):
         def review(store):
-            return WorkOrders(store).approve(id, person, number)
+            return WorkOrders(store).approve(id, person, number, data.get("signoffs"))
     elif action == "reject" and set(data) == {"submission", "reason"}:
         def review(store):
             return WorkOrders(store).reject(id, person, number, data["reason"])
@@ -841,6 +850,7 @@ reviewer_api = Starlette(routes=[
     Route("/api/procedure-drafts", automatic_procedure, methods=["GET", "POST"]),
     Route("/api/procedure-drafts/{id}", automatic_procedure, methods=["GET"]),
     Route("/api/procedure-drafts/{id}/answers", automatic_procedure, methods=["POST"]),
+    Route("/api/procedure-drafts/{id}/sources", procedure_draft_source, methods=["POST"]),
     Route("/api/procedure-drafts/{id}/retry", procedure_retry, methods=["POST"]),
     Route("/api/workers", connected_workers, methods=["GET"]),
     Route("/api/honey", honey_catalog), Route("/api/honey/orders", honey_create, methods=["POST"]),
