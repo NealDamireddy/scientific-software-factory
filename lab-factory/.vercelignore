@@ -6,5 +6,5 @@
 *.db
 *.db-*
 *.sqlite*
-docs
-tests
+/lab-factory/docs
+/lab-factory/tests

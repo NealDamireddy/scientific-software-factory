@@ -1,10 +1,9 @@
 body { margin: 0; font-family: var(--ui-font); }
 :root {
   --font-geist: var(--font-geist-sans);
-  --desktop-scale: 0.67;
   --ink: #242426;
   --muted: #56575f;
-  --subtle: #83848c;
+  --subtle: #67686f;
   --line: #e5e5e9;
   --panel: #f5f5f6;
   --surface: #fff;
@@ -24,13 +23,6 @@ body { margin: 0; font-family: var(--ui-font); }
   --space-5: 24px;
   --space-6: 32px;
   --motion: 140ms;
-  --sidebar-width: clamp(245px, 22.42vw, 342px);
+  --sidebar-width: clamp(220px, 16vw, 256px);
   --ui-font: var(--font-geist, "Geist"), Arial, sans-serif;
-}
-
-/* Apply the reviewed desktop density across the shell, charts and dialogs. */
-@media (min-width: 961px) {
-  html {
-    zoom: var(--desktop-scale);
-  }
 }
