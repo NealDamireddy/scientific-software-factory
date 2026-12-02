@@ -245,6 +245,59 @@ function configureDecision(kind, order, number, digest) {
   byId("reason").required = !approve;
   byId("decision-submit").textContent = requeue ? "Requeue order" : approve ? "Approve and release" : "Reject and reopen";
   byId("decision-submit").className = approve ? "primary" : "danger";
+  byId("decision-submit").disabled = false;
+  byId("signoff-steps").replaceChildren();
+  byId("signoff-steps").hidden = true;
+}
+
+function actionText(value) {
+  if (value === undefined || value === null || value === "") return "";
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function unsourcedSteps(artifact) {
+  const steps = artifact?.steps;
+  return Array.isArray(steps) && steps.length && steps.some(step => step?.unsourced === true) ? steps : null;
+}
+
+// Every step of an unsourced draft must be ticked before the reviewer can approve it.
+function showSignoffs(steps) {
+  const list = byId("signoff-steps");
+  const submit = byId("decision-submit");
+  const rows = [];
+  const refresh = () => {
+    const checked = rows.filter(row => row.box.checked).length;
+    submit.textContent = "Approve and release (" + checked + " of " + rows.length + " checked)";
+    submit.disabled = checked !== rows.length;
+  };
+  steps.forEach((step, index) => {
+    const item = element("li", undefined, "signoff-step");
+    const head = element("div", undefined, "signoff-head");
+    head.append(element("strong", "Step " + (index + 1)), element("span", "Unsourced", "status unsourced"));
+    item.append(head, element("p", String(step?.text ?? ""), "signoff-text"));
+    const action = step?.action;
+    const details = action && typeof action === "object" && !Array.isArray(action)
+      ? [["Instrument", action.instrument], ["Command", action.command], ["Settings", action.settings]]
+        .filter(([, value]) => actionText(value)).map(([name, value]) => name + ": " + actionText(value))
+      : actionText(action) ? [actionText(action)] : [];
+    for (const detail of details) item.append(element("p", detail, "signoff-action mono"));
+    const check = element("label", undefined, "signoff-check");
+    const box = element("input");
+    box.type = "checkbox";
+    box.addEventListener("change", refresh);
+    check.append(box, document.createTextNode("I've checked this step"));
+    const note = element("input");
+    note.type = "text";
+    note.maxLength = 500;
+    note.placeholder = "Optional note";
+    note.setAttribute("aria-label", "Note for step " + (index + 1) + " (optional)");
+    item.append(check, note);
+    list.append(item);
+    rows.push({box, note});
+  });
+  list.hidden = false;
+  decision.signoffRows = rows;
+  refresh();
 }
 
 function claimAge(claimedAt) {
@@ -280,6 +333,8 @@ function openDecision(kind, order, submission) {
     ? "Release " + order.id + " submission " + submission.number + " as " + reviewer + "."
     : "Reopen " + order.id + " as " + reviewer + " and send feedback on submission " + submission.number + " to the next worker.";
   openForm(byId("decision-dialog"));
+  const steps = approve ? unsourcedSteps(submission.artifact) : null;
+  if (steps) showSignoffs(steps);
   if (!approve && isTabularOrder(order)) byId("decision-summary").textContent = "Reopen " + order.id + " submission " + submission.number + " as " + reviewer + ". Keep blind control values out of feedback for the worker.";
 }
 
@@ -1509,6 +1564,14 @@ handleForm(byId("decision-form"), async (fields) => {
   if (kind !== "approve") {
     payload.reason = String(fields.get("reason")).trim();
     if (!payload.reason) throw new Error(requeue ? "Enter the reason for requeue." : "Enter the reason for rejection.");
+  }
+  if (decision.signoffRows) {
+    payload.signoffs = decision.signoffRows.flatMap((row, index) => {
+      if (!row.box.checked) return [];
+      const note = row.note.value.trim();
+      return [note ? {step: index + 1, note} : {step: index + 1}];
+    });
+    if (payload.signoffs.length !== decision.signoffRows.length) throw new Error("Confirm every unsourced step before approving.");
   }
   await post("orders/" + encodeURIComponent(order) + "/" + kind, payload);
   byId("decision-dialog").close();
