@@ -93,7 +93,14 @@ test("a project preserves its hypothesis, experiments, findings and follow-up wo
 
   await compose(page, "Reference alignment", {followUp: true});
   await page.getByRole("button", {name: "Plan a measurement"}).click();
-  await expect(page.getByText(/Which method should be followed for “Reference alignment”/)).toBeVisible();
+  // No worker runs in this suite, so source finding waits and the researcher supplies the method.
+  await expect(page.getByText("Waiting for a worker to look for sources.", {exact: true}).first()).toBeVisible();
+  await page.getByLabel("Source title").fill("Reference alignment method");
+  await page.getByLabel("Method passage").fill("1. Weigh each archived reference mass on the balance.\n2. Compare the readings within each reference group.");
+  await page.getByRole("button", {name: "Use this method"}).click();
+  // The card now shows the draft that cites the supplied method, which waits for a drafting worker.
+  await expect(page.getByRole("button", {name: /^Previous draft · /})).toBeVisible();
+  await expect(page.getByText("Supply the method yourself")).toHaveCount(0);
   await expect(page).toHaveURL(experimentURL);
   await compose(page, app, {followUp: true});
   await expect(page.getByText("Queued for an analysis worker.")).toBeVisible();
@@ -103,7 +110,8 @@ test("a project preserves its hypothesis, experiments, findings and follow-up wo
   await expect(page.getByText(question, {exact: true})).toBeVisible();
   await expect(page.getByText(finding, {exact: true})).toBeVisible();
 
-  const first = (await inventory()).experiments;
+  const firstInventory = await inventory();
+  const first = firstInventory.experiments;
   expect(first).toHaveLength(1);
   expect(first[0]).toMatchObject({title, question, finding});
   expect(first[0].requests.map(r => r.objective).sort()).toEqual(["Reference alignment", app].sort());
@@ -125,7 +133,11 @@ test("a project preserves its hypothesis, experiments, findings and follow-up wo
   await expect(history.getByText(/Analysis app · Reused/)).toBeVisible();
   expect(page.url()).not.toBe(experimentURL);
   const siblingURL = page.url();
-  const procedure = first[0].resources.find(r => r.kind === "procedure");
+  // Supplying the method superseded the source-finding order with a draft that cites it.
+  const sourcing = first[0].resources.find(r => r.kind === "procedure");
+  expect(sourcing).toMatchObject({status: "superseded", next_order: expect.any(String)});
+  const procedure = firstInventory.resources.find(r => r.id === sourcing.next_order);
+  expect(procedure).toMatchObject({kind: "procedure", title: "Reference alignment"});
   await page.getByText("Use existing project work", {exact: true}).click();
   await page.getByRole("combobox", {name: "Project resource", exact: true}).selectOption(procedure.id);
   await page.getByRole("button", {name: "Attach to experiment"}).click();
