@@ -192,6 +192,25 @@ def test_commit_at_tier4_refuses_a_sourced_draft_or_another_kind(local, question
 
 
 @pytest.mark.sourcing
+def test_commit_at_tier4_stores_no_plan_or_reviews_the_worker_sent(local, question_only):
+    order_id = _draft(question_only, 4)
+    job = run_store(lambda s: source_drafter.claim(s, order_id), write=True)
+    outcome = {"candidate": deepcopy(UNSOURCED), "plan": [{"step": 1, "evidence": "invented"}],
+               "input_kind": "unsourced", "decision_report": {"verdict": "invented"},
+               "paper_report": {"paper": "invented"}, "corrections": [{"step": 1}]}
+    result = run_store(lambda s: source_drafter.commit(s, order_id, job["token"], outcome), write=True)
+    assert result["state"] == "in_review" and result["decision_evidence"] == []
+
+    def stored(store):
+        evidence = store.connection.execute("SELECT plan, review FROM procedure_decision_evidence "
+                                            "WHERE work_order_id=?", (order_id,)).fetchone()
+        papers = store.connection.execute("SELECT COUNT(*) FROM procedure_paper_reviews WHERE work_order_id=?",
+                                          (order_id,)).fetchone()[0]
+        return json.loads(evidence["plan"]), evidence["review"], papers
+    assert run_store(stored) == ([], None, 0)
+
+
+@pytest.mark.sourcing
 def test_direct_submit_at_tier4_needs_the_committed_draft(local, question_only):
     """An unsourced artifact counts only when it is the one submit_procedure_draft recorded."""
     order_id = _draft(question_only, 4)

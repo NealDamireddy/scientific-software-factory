@@ -492,6 +492,10 @@ def commit(store, work_order_id, token, outcome, worker=None):
     if problems:
         raise WorkOrderError("The draft failed verification: " + "; ".join(problems))
     report = outcome.get("paper_report")
+    unsourced = tier == UNSOURCED_TIER
+    if unsourced:
+        # An unsourced draft has no evidence plan or reviews; never store ones the worker made up.
+        plan, report = [], None
     with store.transaction():
         # Clearing the lease first means only one holder of this token can write.
         if store.connection.execute("UPDATE procedure_author_jobs SET token=NULL, expires=NULL "
@@ -501,7 +505,7 @@ def commit(store, work_order_id, token, outcome, worker=None):
             """INSERT OR REPLACE INTO procedure_decision_evidence
                (work_order_id,plan,input_kind,artifact_digest,review) VALUES (?,?,?,?,?)""",
             (work_order_id, json.dumps(plan), outcome.get("input_kind"), canonical_digest(candidate),
-             json.dumps(outcome.get("decision_report")) if "steps" in candidate else None))
+             json.dumps(outcome.get("decision_report")) if "steps" in candidate and not unsourced else None))
         if report is not None:
             store.connection.execute("INSERT INTO procedure_paper_reviews VALUES (?,?,?,?)",
                                      (work_order_id, canonical_digest(candidate), json.dumps(report),
