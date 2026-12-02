@@ -13,6 +13,8 @@ npm start
 
 Open [Lab Factory on localhost](http://127.0.0.1:8000/). The researcher workspace saves investigations and work orders in `runs/lab-factory/portal.sqlite3`. The EVOLVE workbench at `/evolve/` serves recorded evidence from the same site. Its researcher workspace uses simulated data in the browser tab.
 
+When you ask a question with no method text, the local worker can find published sources first. [Find sources for a procedure](lab-factory/README.md#find-sources-for-a-procedure)
+
 | What do you want to do? | Where to start |
 | --- | --- |
 | Try a protocol and CSV with simulated caffeine or density readings | [Upload and review an analysis](lab-factory/docs/analysis-api.md) |

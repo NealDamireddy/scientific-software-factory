@@ -109,6 +109,20 @@ During local review, use [`wo citation`](#inspect-a-pinned-citation) to read a c
 
 The server never runs a model: drafts, apps, plots and analyses wait in a queue for a worker. From the repository root, `npm start` serves the researcher workspace and, when a signed-in Codex CLI is installed, also runs a local worker (`--worker`). Without a CLI it prints `No Codex CLI found: queued work waits for a worker.` and serves without one. To run a worker against another server, from `lab-factory/` use `uv run --locked labfactory worker --url https://SITE/mcp --worker NAME --token-file PATH`. A worker whose Codex CLI is not signed in claims nothing and does not check in, and one whose drafts keep failing pauses drafting for ten minutes; see [Background worker](docs/hosted.md#background-worker).
 
+### Find sources for a procedure
+
+When you ask a question in a local workspace and the project has no method text, intake shows **Finding sources**. A connected Codex worker searches Europe PMC (and protocols.io when a token is set), then the web. The server downloads, stores and attaches what it finds, and the drafter writes a cited procedure. If nothing usable turns up, the worker asks you a question or writes an unsourced draft. A reviewer must confirm each unsourced step in the review portal before approving it.
+
+This needs the local worker, so start with `npm start` from the repository root and sign in with `codex login`. The hosted portal does not find sources and keeps the immediate question.
+
+| Variable | Effect |
+| --- | --- |
+| `LABFACTORY_PROTOCOLSIO_TOKEN` | Optional. Enables protocols.io search. Get a token at [protocols.io/developers](https://www.protocols.io/developers). |
+| `LABFACTORY_SOURCING=0` | Turns source finding off. Intake asks for the method instead. |
+| `LABFACTORY_WEB_SOURCES=0` | Skips web search. The server refuses web candidates. |
+
+Only open-access text is downloaded. Each source is stored in the lab's library with its link, licence and retrieval time, and later questions in the same lab reuse it.
+
 ### Inspect a pinned citation
 
 Run `labfactory --db PATH wo citation ORDER DOCUMENT_ID` to see the document's origin, record ID and revision, document ID, kind, title, source, and full stored text. For example, inspect the lab SOP pinned to the quickstart order.
