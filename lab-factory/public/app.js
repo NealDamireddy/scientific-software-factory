@@ -248,16 +248,23 @@ function configureDecision(kind, order, number, digest) {
   byId("decision-submit").disabled = false;
   byId("signoff-steps").replaceChildren();
   byId("signoff-steps").hidden = true;
+  byId("decision-dialog").classList.remove("wide");
 }
 
-function actionText(value) {
-  if (value === undefined || value === null || value === "") return "";
-  return typeof value === "string" ? value : JSON.stringify(value);
+function actionText(action) {
+  if (typeof action === "string") return action;
+  if (!action || typeof action !== "object" || Array.isArray(action)) return "";
+  const settings = Array.isArray(action.settings)
+    ? action.settings.map(item => [item?.parameter, item?.value, item?.unit].filter(part => part !== undefined && part !== null && part !== "").join(" ")).join(", ")
+    : "";
+  return "On " + (action.instrument_id ?? "") + ": " + (action.command ?? "") + (settings ? " (" + settings + ")" : "");
 }
 
+// Unsourced steps keep their original 1-based step number.
 function unsourcedSteps(artifact) {
-  const steps = artifact?.steps;
-  return Array.isArray(steps) && steps.length && steps.some(step => step?.unsourced === true) ? steps : null;
+  const steps = (Array.isArray(artifact?.steps) ? artifact.steps : [])
+    .map((step, index) => ({step, number: index + 1})).filter(({step}) => step?.unsourced === true);
+  return steps.length ? steps : null;
 }
 
 // Every step of an unsourced draft must be ticked before the reviewer can approve it.
@@ -270,17 +277,13 @@ function showSignoffs(steps) {
     submit.textContent = "Approve and release (" + checked + " of " + rows.length + " checked)";
     submit.disabled = checked !== rows.length;
   };
-  steps.forEach((step, index) => {
+  steps.forEach(({step, number}) => {
     const item = element("li", undefined, "signoff-step");
     const head = element("div", undefined, "signoff-head");
-    head.append(element("strong", "Step " + (index + 1)), element("span", "Unsourced", "status unsourced"));
+    head.append(element("strong", "Step " + number), element("span", "Unsourced", "status unsourced"));
     item.append(head, element("p", String(step?.text ?? ""), "signoff-text"));
-    const action = step?.action;
-    const details = action && typeof action === "object" && !Array.isArray(action)
-      ? [["Instrument", action.instrument], ["Command", action.command], ["Settings", action.settings]]
-        .filter(([, value]) => actionText(value)).map(([name, value]) => name + ": " + actionText(value))
-      : actionText(action) ? [actionText(action)] : [];
-    for (const detail of details) item.append(element("p", detail, "signoff-action mono"));
+    const detail = actionText(step?.action);
+    if (detail) item.append(element("p", detail, "signoff-action mono"));
     const check = element("label", undefined, "signoff-check");
     const box = element("input");
     box.type = "checkbox";
@@ -290,12 +293,13 @@ function showSignoffs(steps) {
     note.type = "text";
     note.maxLength = 500;
     note.placeholder = "Optional note";
-    note.setAttribute("aria-label", "Note for step " + (index + 1) + " (optional)");
+    note.setAttribute("aria-label", "Note for step " + number + " (optional)");
     item.append(check, note);
     list.append(item);
-    rows.push({box, note});
+    rows.push({box, note, number});
   });
   list.hidden = false;
+  byId("decision-dialog").classList.add("wide");
   decision.signoffRows = rows;
   refresh();
 }
@@ -1566,10 +1570,10 @@ handleForm(byId("decision-form"), async (fields) => {
     if (!payload.reason) throw new Error(requeue ? "Enter the reason for requeue." : "Enter the reason for rejection.");
   }
   if (decision.signoffRows) {
-    payload.signoffs = decision.signoffRows.flatMap((row, index) => {
+    payload.signoffs = decision.signoffRows.flatMap(row => {
       if (!row.box.checked) return [];
       const note = row.note.value.trim();
-      return [note ? {step: index + 1, note} : {step: index + 1}];
+      return [note ? {step: row.number, note} : {step: row.number}];
     });
     if (payload.signoffs.length !== decision.signoffRows.length) throw new Error("Confirm every unsourced step before approving.");
   }
