@@ -121,7 +121,7 @@ This needs the local worker, so start with `npm start` from the repository root 
 | `LABFACTORY_SOURCING=0` | Turns source finding off. Intake asks for the method instead. |
 | `LABFACTORY_WEB_SOURCES=0` | Skips web search. The server refuses web candidates. |
 
-Only open-access text is downloaded. Each source is stored in the lab's library with its link, licence and retrieval time, and later questions in the same lab reuse it.
+Europe PMC downloads are open-access articles, stored with their licence. protocols.io protocols keep a licence only when the API returns one. Web sources are fetched from the page the worker chose and stored without a licence. Every source is stored in the lab's library with its link and retrieval time, and later questions in the same lab reuse it. Search queries derived from your question are sent to Europe PMC, to protocols.io when enabled, and to the Codex web search.
 
 ### Inspect a pinned citation
 
