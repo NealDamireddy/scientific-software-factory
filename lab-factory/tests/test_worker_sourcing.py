@@ -267,6 +267,26 @@ def test_web_urls_searches_the_web_and_keeps_https_urls(answered):
     assert "open-access" in prompt and "protocols" in prompt
 
 
+@pytest.fixture
+def failing(monkeypatch):
+    def fake(*args, **kwargs):
+        raise RuntimeError("codex exited")
+    monkeypatch.setattr(source_finder, "run_worker", fake)
+
+
+def test_a_failed_web_search_says_how_to_turn_it_off(failing):
+    with pytest.raises(source_drafter.DraftUnavailable) as raised:
+        source_finder.web_urls("Compare filters.")
+    assert "web search failed" in str(raised.value) and "LABFACTORY_WEB_SOURCES=0" in str(raised.value)
+    assert "sign-in" not in str(raised.value)
+
+
+def test_a_failed_query_call_points_at_the_codex_sign_in(failing):
+    with pytest.raises(source_drafter.DraftUnavailable) as raised:
+        source_finder.write_queries("Compare filters.", [])
+    assert "Codex CLI sign-in" in str(raised.value)
+
+
 def test_run_worker_web_search_flag(monkeypatch):
     commands = []
 

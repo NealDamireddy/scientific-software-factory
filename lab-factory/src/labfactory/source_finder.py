@@ -39,6 +39,9 @@ def _ask(prompt, schema, data, *, web_search=False):
                           timeout=TIMEOUT, temp_prefix="source-finder-", web_search=web_search,
                           failure_message=lambda p: f"Source finder exited with code {p.returncode}.").answer
     except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError) as exc:
+        if web_search:
+            raise DraftUnavailable("The source finder's web search failed. Web search can be turned off "
+                                   "on the server with LABFACTORY_WEB_SOURCES=0.") from exc
         raise DraftUnavailable("The source finder did not return a usable response. "
                                "Check the worker's Codex CLI sign-in.") from exc
 
