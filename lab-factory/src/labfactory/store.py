@@ -431,13 +431,24 @@ class Store:
         wanted = {"procedure_author_jobs": {
             "stage": "TEXT NOT NULL DEFAULT 'authoring'", "source_tier": "INTEGER",
         }}
+        def present(table: str) -> set[str]:
+            return {row["name"] for row in self.connection.execute(f"PRAGMA table_info({table})")}
+
         for table, columns in wanted.items():
-            present = {row["name"] for row in self.connection.execute(f"PRAGMA table_info({table})")}
-            if not present:
-                continue  # table not created yet; _SCHEMA will create it with the columns
-            for name, definition in columns.items():
-                if name not in present:
-                    self.connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+            if not present(table) or columns.keys() <= present(table):
+                continue  # not created yet (_SCHEMA adds it with the columns) or already current
+            # Several requests may open an old database at once: hold the write
+            # lock and re-read the columns so only one of them adds each column.
+            with self.transaction():
+                current = present(table)
+                for name, definition in columns.items():
+                    if name in current:
+                        continue
+                    try:
+                        self.connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+                    except sqlite3.OperationalError as error:
+                        if "duplicate column name" not in str(error):
+                            raise
 
     def __enter__(self) -> "Store":
         return self
