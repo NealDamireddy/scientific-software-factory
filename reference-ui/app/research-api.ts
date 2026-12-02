@@ -65,6 +65,11 @@ type ProcedureStep = {
   };
   evidence?: { document: string; passage: number; quote: string }[];
 };
+/** A fetched source pinned to a draft; the licence is null for web pages. */
+export type AttachedSource = {
+  title: string; origin: string; connector: string; licence: string | null; retrieved_at: string | null;
+};
+
 export type Procedure = {
   order: RequestSummary & {
     experiment_id: string;
@@ -83,5 +88,5 @@ export type Procedure = {
   sources: Passage[];
   suggested_sources?: { id: string; title: string; locator: string }[];
   source_tier?: number | null;
-  attached_sources?: { title: string; origin: string; connector: string; licence: string }[];
+  attached_sources?: AttachedSource[];
 };

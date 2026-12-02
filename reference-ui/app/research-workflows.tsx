@@ -11,6 +11,7 @@ import {
   apiUrl,
   researchRequest,
   type AnalysisApp,
+  type AttachedSource,
   type Procedure,
   type RequestSummary,
 } from "./research-api";
@@ -346,6 +347,15 @@ export function SourceConnectors() {
 
 const draftPending = (draft: Procedure) => draftStatus(draft.state, draft.author ?? null, true, draft.source_tier).polling;
 
+const CONNECTOR_LABELS: Record<string, string> = { europepmc: "Europe PMC", protocolsio: "protocols.io", web: "Web" };
+
+// Where the source came from, its licence when known and the day it was retrieved (UTC).
+const attachedSourceDetails = (src: AttachedSource) => [
+  CONNECTOR_LABELS[src.connector] ?? src.connector,
+  src.licence,
+  src.retrieved_at && "retrieved " + src.retrieved_at.slice(0, 10),
+].filter(Boolean).join(" · ");
+
 // Only http(s) origins become links; anything else is shown as text.
 const safeOrigin = (origin: string) => /^https?:\/\//i.test(origin);
 
@@ -453,7 +463,7 @@ export function DraftDetail({ id, open, embedded = false, onChange }: {
                     {safeOrigin(src.origin)
                       ? <a href={src.origin} target="_blank" rel="noopener noreferrer">{src.title}</a>
                       : src.title}
-                    {" · "}{src.connector} · {src.licence}
+                    {" · "}{attachedSourceDetails(src)}
                   </li>
                 ))}
               </ul>
