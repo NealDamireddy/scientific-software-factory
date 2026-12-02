@@ -1,0 +1,58 @@
+name: Lab Factory workspace
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - 'lab-factory/**'
+      - 'reference-ui/**'
+      - 'tests/integrated/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'playwright.integrated.config.mjs'
+      - '.github/workflows/lab-factory-workspace.yml'
+permissions:
+  contents: read
+
+jobs:
+  reference-ui:
+    name: Workspace typecheck and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: reference-ui
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: reference-ui/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: node --experimental-strip-types --test 'app/**/*.test.mjs'
+      - run: node --experimental-strip-types scripts/export-skills.mjs --check
+
+  integrated:
+    name: Workspace build and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: astral-sh/setup-uv@v6
+      - run: npm ci
+      - run: uv sync --locked --project lab-factory --python 3.13
+      - run: npm run build:lab
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npm run test:lab -- --trace off

@@ -2,6 +2,5 @@
 /labfactory.db-*
 /.vercel/
 /.env*
-/public/evolve/
 
 /public/research/
