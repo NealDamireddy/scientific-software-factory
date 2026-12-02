@@ -42,25 +42,8 @@ for (const skill of builtinSkills) {
   await emit(target, body);
 }
 
-// Lab Factory deploys from its own package root. Bundle the editable skill
-// records there so the hosted build does not need the reference app.
-const hosted = builtinSkills.map((skill) => ({
-  id: skill.id,
-  title: skill.name,
-  description: skill.description,
-  body: [
-    skill.whenToUse,
-    "## Evidence to gather", skill.input,
-    "## Review procedure", skill.instructions,
-    "## Expected result", skill.output,
-  ].join("\n\n"),
-}));
-await emit(
-  new URL("../../lab-factory/web/lib/sample/research-skills.json", import.meta.url),
-  JSON.stringify(hosted, null, 2) + "\n",
-);
 console.log(
   (check ? "Verified " : "Generated ") +
     builtinSkills.length +
-    " portable skills and the hosted research catalog.",
+    " portable skills.",
 );

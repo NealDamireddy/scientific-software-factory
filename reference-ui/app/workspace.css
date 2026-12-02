@@ -40,7 +40,7 @@ button {
   position: fixed;
   inset: 0 auto 0 0;
   background: var(--sidebar);
-  border-right: 2px solid var(--line);
+  border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   z-index: 5;
@@ -52,8 +52,8 @@ button {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 15px;
-  padding: 15px 15px 15px 22px;
+  gap: 11px;
+  padding: 11px 11px 11px 16px;
   text-align: left;
   letter-spacing: -0.045em;
 }
@@ -64,7 +64,7 @@ button {
   min-width: 0;
 }
 .ws-brand strong {
-  font-size: clamp(19px, 1.51vw, 23px);
+  font-size: clamp(14px, 1.09vw, 17px);
   font-weight: 670;
   line-height: 1.28;
   color: var(--ink);
@@ -72,7 +72,7 @@ button {
 }
 .ws-brand small,
 .ws-account small {
-  font-size: clamp(14px, 1.18vw, 18px);
+  font-size: clamp(12px, 0.85vw, 13px);
   line-height: 1.16;
   color: var(--subtle);
   letter-spacing: -0.035em;
@@ -83,43 +83,43 @@ button {
   flex: none;
 }
 .ws-logo {
-  width: 48px;
-  height: 48px;
-  border-radius: 11px;
+  width: 35px;
+  height: 35px;
+  border-radius: 8px;
   background: var(--ink);
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   justify-content: center;
-  padding-left: 10px;
+  padding-left: 7px;
 }
 .ws-logo i {
-  height: 3.5px;
+  height: 2.5px;
   background: white;
-  border-radius: 4px;
-  width: 28px;
+  border-radius: 2.9px;
+  width: 20px;
 }
 .ws-logo i:nth-child(2) {
-  width: 22px;
+  width: 16px;
 }
 .ws-logo i:nth-child(3) {
-  width: 14px;
+  width: 10px;
 }
 .ws-primary {
-  padding: 11px 13px 0 12px;
+  padding: 8px 9px 0 9px;
 }
 .ws-navitem {
   display: flex;
   align-items: center;
   width: 100%;
-  height: 52px;
-  gap: 16px;
+  height: 37px;
+  gap: 12px;
   text-align: left;
-  padding: 0 17px;
+  padding: 0 12px;
   border-radius: var(--radius);
   letter-spacing: -0.018em;
-  font-size: clamp(16px, 1.38vw, 21px);
+  font-size: clamp(12px, 0.99vw, 15px);
   font-weight: 480;
   color: var(--muted);
   transition: background var(--motion);
@@ -130,8 +130,8 @@ button {
   white-space: nowrap;
 }
 .ws-navitem > svg {
-  width: 28px;
-  height: 28px;
+  width: 20px;
+  height: 20px;
   stroke-width: 1.8;
   flex: none;
   color: #74757d;
@@ -141,8 +141,7 @@ button {
 .ws-account:hover,
 .ws-iconbutton:hover,
 .ws-selector:hover,
-.ws-sectionhead button:hover,
-.ws-back:hover {
+.ws-sectionhead button:hover {
   background: var(--hover);
 }
 .ws-navitem.is-active {
@@ -155,32 +154,32 @@ button {
 }
 .ws-navitem kbd {
   margin-left: auto;
-  font: 550 17px var(--ui-font);
-  color: #9697a0;
+  font: 550 12px var(--ui-font);
+  color: var(--subtle);
   white-space: nowrap;
 }
 .ws-projects {
-  margin-top: 27px;
-  padding: 0 13px 0 12px;
+  margin-top: 19px;
+  padding: 0 9px 0 9px;
   min-height: 0;
   overflow: auto;
 }
 .ws-projecthead {
-  height: 44px;
+  height: 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 5px 0 17px;
+  padding: 0 4px 0 12px;
   font-weight: 540;
-  font-size: 19px;
+  font-size: 14px;
   color: var(--subtle);
 }
 .ws-app .ws-iconbutton {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--radius-small);
   color: var(--muted);
 }
@@ -189,36 +188,36 @@ button {
 }
 .ws-bottom {
   margin-top: auto;
-  padding: 12px 21px 0 20px;
+  padding: 9px 15px 0 14px;
 }
 .ws-bottom nav {
-  padding: 16px 0 8px;
-  border-top: 2px solid var(--line);
-  border-bottom: 2px solid var(--line);
+  padding: 12px 0 6px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
 .ws-bottom nav .ws-navitem {
-  padding-left: 9px;
+  padding-left: 6px;
 }
 .ws-account {
   width: 100%;
   display: flex;
   align-items: center;
   text-align: left;
-  gap: 16px;
-  min-height: 79px;
-  padding: 12px 2px 4px;
-  font-size: 20px;
+  gap: 12px;
+  min-height: 57px;
+  padding: 9px 2px 2.9px;
+  font-size: 14px;
   letter-spacing: -0.035em;
   font-weight: 500;
 }
 .ws-avatar {
-  width: 46px;
-  height: 46px;
+  width: 33px;
+  height: 33px;
   border-radius: 50%;
   background: #dedee2;
   display: grid;
   place-items: center;
-  font-size: 20px;
+  font-size: 14px;
 }
 .ws-main {
   margin-left: var(--sidebar-width);
@@ -226,13 +225,13 @@ button {
   min-height: 100dvh;
 }
 .ws-topbar {
-  height: 84px;
-  border-bottom: 2px solid var(--line);
+  height: 48px;
+  border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 clamp(20px, 2.3vw, 36px);
-  font-size: 21px;
+  gap: 9px;
+  padding: 0 clamp(14px, 1.66vw, 26px);
+  font-size: 15px;
   font-weight: 480;
   letter-spacing: -0.04em;
 }
@@ -240,15 +239,15 @@ button {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-width: 203px;
-  border: 2px solid var(--line);
-  border-radius: 9px;
-  padding: 7px 15px;
+  gap: 9px;
+  min-width: 146px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 11px;
   background: #f5f5f6;
   color: var(--muted);
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 12px;
+  line-height: 16px;
   font-weight: 480;
   letter-spacing: -0.03em;
 }
@@ -257,8 +256,8 @@ button {
 .ws-status i {
   display: inline-block;
   flex: none;
-  width: 12px;
-  height: 12px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: #9798a1;
 }
@@ -270,27 +269,30 @@ button {
 }
 .ws-home,
 .ws-page {
-  width: calc(100% - clamp(80px, 15.4vw, 235px));
-  max-width: 950px;
+  width: calc(100% - clamp(58px, 11.09vw, 169px));
+  max-width: 684px;
   margin-inline: auto;
 }
+.ws-page {
+  max-width: 880px;
+}
 .ws-home {
-  padding: 84px 0 52px;
+  padding: 60px 0 37px;
   position: relative;
-  left: -3px;
+  left: -2.2px;
 }
 .ws-home h1 {
-  font-size: clamp(38px, 3.41vw, 52px);
+  font-size: clamp(27px, 2.46vw, 37px);
   line-height: 1.22;
   letter-spacing: -0.065em;
   font-weight: 490;
   text-align: center;
-  margin: 0 0 34px;
+  margin: 0 0 24px;
 }
 .ws-composer {
-  border: 2px solid #d9d9e0;
+  border: 1px solid #d9d9e0;
   border-radius: var(--radius-large);
-  height: 244px;
+  height: 176px;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -301,7 +303,7 @@ button {
 }
 .ws-composer:focus-within {
   border-color: #aaaab4;
-  box-shadow: 0 0 0 3px #24242605;
+  box-shadow: 0 0 0 2.2px #24242605;
 }
 .ws-composer.has-error {
   border-color: #b58355;
@@ -309,18 +311,18 @@ button {
 .ws-composer textarea {
   resize: none;
   flex: 1;
-  min-height: 65px;
+  min-height: 47px;
   width: 100%;
-  padding: 22px 31px;
+  padding: 16px 22px;
   border: none;
   border-radius: var(--radius-large);
-  font-size: clamp(18px, 1.51vw, 23px);
+  font-size: clamp(13px, 1.09vw, 17px);
   line-height: 1.45;
   letter-spacing: -0.033em;
   background: transparent;
 }
 .ws-composer textarea::placeholder {
-  color: #93949d;
+  color: var(--subtle);
   opacity: 1;
   font-weight: 470;
 }
@@ -330,14 +332,14 @@ button {
 .ws-composerfoot {
   display: flex;
   align-items: center;
-  gap: 15px;
-  padding: 0 22px 25px 23px;
+  gap: 11px;
+  padding: 0 16px 18px 17px;
   min-width: 0;
 }
 .ws-selectorwrap {
   position: relative;
   min-width: 0;
-  top: -7px;
+  top: -5px;
 }
 .ws-selectorwrap:first-child {
   flex-shrink: 0;
@@ -345,13 +347,13 @@ button {
 .ws-selector {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
   max-width: 100%;
-  height: 42px;
-  border-radius: 8px;
-  padding: 0 5px;
+  height: 30px;
+  border-radius: 6px;
+  padding: 0 4px;
   color: var(--muted);
-  font-size: 20px;
+  font-size: 14px;
   font-weight: 480;
   letter-spacing: -0.035em;
 }
@@ -362,22 +364,22 @@ button {
   white-space: nowrap;
 }
 .ws-selector svg {
-  width: 29px;
-  height: 29px;
+  width: 21px;
+  height: 21px;
   stroke-width: 1.7;
   color: #767781;
   flex: none;
 }
 .ws-selector svg.ws-caret {
-  width: 18px;
-  height: 18px;
+  width: 13px;
+  height: 13px;
 }
 .ws-app .ws-submit {
   background: #252527;
   color: white;
-  width: 50px;
-  height: 50px;
-  border-radius: 12px;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
   margin-left: auto;
   flex: none;
   display: grid;
@@ -387,8 +389,8 @@ button {
     transform var(--motion);
 }
 .ws-submit svg {
-  width: 32px;
-  height: 32px;
+  width: 23px;
+  height: 23px;
   stroke-width: 1.9;
 }
 .ws-app .ws-submit:hover,
@@ -401,43 +403,43 @@ button {
 .ws-composerhint {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
-  padding: 20px 7px 0 5px;
-  color: #90919a;
-  font-size: 19px;
+  gap: 9px;
+  padding: 14px 5px 0 4px;
+  color: var(--subtle);
+  font-size: 14px;
   font-weight: 480;
   letter-spacing: -0.038em;
 }
 .ws-recent {
-  margin-top: 65px;
+  margin-top: 47px;
 }
 .ws-sectionhead {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  min-height: 52px;
-  border-bottom: 2px solid var(--line);
-  padding-bottom: 12px;
+  gap: 10px;
+  min-height: 37px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 9px;
 }
 .ws-sectionhead h2 {
   margin: 0;
   font-weight: 640;
-  font-size: 26px;
+  font-size: 19px;
   letter-spacing: -0.018em;
   line-height: 1.25;
 }
 .ws-sectionhead button,
 .ws-sectionhead > span {
   display: flex;
-  gap: 5px;
+  gap: 4px;
   align-items: center;
   color: var(--subtle);
-  font-size: 19px;
+  font-size: 14px;
   font-weight: 500;
   letter-spacing: -0.03em;
-  padding: 4px;
-  border-radius: 5px;
+  padding: 2.9px;
+  border-radius: 4px;
 }
 .ws-sectionhead button svg {
   stroke-width: 1.5;
@@ -445,12 +447,12 @@ button {
 .ws-app .ws-experiment-row,
 .ws-app .ws-resource {
   width: 100%;
-  min-height: 107px;
-  border-bottom: 2px solid var(--line);
+  min-height: 77px;
+  border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
-  gap: 22px;
-  padding: 14px 6px 14px 0;
+  gap: 16px;
+  padding: 10px 4px 10px 0;
   text-align: left;
   transition: background var(--motion);
   border-radius: 0;
@@ -461,30 +463,30 @@ button {
 }
 .ws-chartmark,
 .ws-resourceicon {
-  width: 57px;
-  height: 58px;
-  border-radius: 13px;
+  width: 41px;
+  height: 42px;
+  border-radius: 9px;
   background: var(--panel);
-  border: 2px solid #e9e9ed;
+  border: 1px solid #e9e9ed;
   display: grid;
   place-items: center;
   color: #575963;
   flex: none;
 }
 .ws-chartmark svg {
-  width: 37px;
-  height: 37px;
+  width: 27px;
+  height: 27px;
 }
 .ws-row-copy,
 .ws-resource > span:nth-child(2) {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 3px;
+  gap: 2.2px;
 }
 .ws-row-copy strong,
 .ws-resource strong {
-  font-size: 23px;
+  font-size: 17px;
   line-height: 1.2;
   font-weight: 480;
   letter-spacing: -0.028em;
@@ -492,7 +494,7 @@ button {
 }
 .ws-row-copy small,
 .ws-resource small {
-  font-size: 19px;
+  font-size: 14px;
   line-height: 1.3;
   font-weight: 480;
   color: var(--subtle);
@@ -505,14 +507,14 @@ button {
 .ws-status {
   display: inline-flex;
   align-items: center;
-  gap: 14px;
-  font-size: 18px;
+  gap: 10px;
+  font-size: 13px;
   color: #61626b;
   letter-spacing: -0.035em;
 }
 .ws-row-status {
   margin-left: auto;
-  min-width: clamp(90px, 11.7vw, 179px);
+  min-width: clamp(65px, 8.42vw, 129px);
 }
 .ws-row-status i.green,
 .ws-status i {
@@ -528,72 +530,63 @@ button {
   flex: none;
 }
 .ws-page {
-  padding: 66px 0 80px;
+  padding: 48px 0 58px;
 }
 .ws-page h1 {
-  font-size: clamp(34px, 3vw, 46px);
+  font-size: clamp(24px, 2.16vw, 33px);
   letter-spacing: -0.065em;
   font-weight: 520;
   line-height: 1.1;
-  margin: 4px 0 12px;
+  margin: 2.9px 0 9px;
 }
-.ws-pagehead,
 .ws-toolbar,
 .ws-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
 }
-.ws-pagehead {
-  margin-bottom: 28px;
-  flex-wrap: wrap;
-}
-.ws-eyebrow,
 .ws-drop-label {
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 550;
   color: var(--subtle);
   letter-spacing: -0.015em;
-}
-.ws-eyebrow {
-  margin-bottom: 11px;
 }
 .ws-lede,
 .ws-dialog p,
 .ws-empty p {
   line-height: 1.55;
-  font-size: 16px;
+  font-size: 14px;
   color: var(--muted);
   letter-spacing: -0.018em;
 }
 .ws-lede {
-  margin: 0 0 34px;
+  margin: 0 0 24px;
 }
 .ws-toolbar {
-  margin: 28px 0 12px;
+  margin: 20px 0 9px;
 }
 .ws-inputgroup,
 .ws-toolbar select,
 .ws-field input {
   border: 1px solid #d9d9de;
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--surface);
-  font-size: 15px;
+  font-size: 12px;
   letter-spacing: -0.015em;
 }
 .ws-inputgroup {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
+  gap: 6px;
+  padding: 0 9px;
   color: var(--subtle);
-  width: min(100%, 340px);
+  width: min(100%, 245px);
 }
 .ws-inputgroup input {
   min-width: 0;
   width: 100%;
-  height: 39px;
+  height: 28px;
   border: 0;
   background: transparent;
   color: var(--ink);
@@ -606,20 +599,20 @@ button {
   outline: 0;
 }
 .ws-toolbar select {
-  padding: 9px 10px;
+  padding: 6px 7px;
 }
 .ws-app .ws-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 38px;
-  padding: 8px 13px;
+  gap: 6px;
+  min-height: 27px;
+  padding: 6px 9px;
   border: 1px solid #d7d7dc;
-  border-radius: 8px;
+  border-radius: 6px;
   background: white;
   color: var(--ink);
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 520;
   letter-spacing: -0.015em;
 }
@@ -633,48 +626,38 @@ button {
 }
 .ws-empty {
   text-align: center;
-  padding: 64px 16px;
+  padding: 46px 12px;
   color: var(--muted);
   border-bottom: 1px solid var(--line);
 }
 .ws-empty h3 {
-  font-size: 22px;
+  font-size: 16px;
   font-weight: 550;
   color: var(--ink);
-  margin: 16px 0 4px;
+  margin: 12px 0 2.9px;
 }
 .ws-empty p {
-  margin: 4px 0 16px;
+  margin: 2.9px 0 12px;
 }
 .ws-resource .ws-status,
 .ws-end {
   margin-left: auto;
 }
 .ws-resourceicon svg {
-  width: 26px;
-  height: 26px;
-}
-.ws-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 8px;
-  margin: 0 0 26px -8px;
-  border-radius: 5px;
-  color: var(--muted);
-  font-size: 14px;
+  width: 19px;
+  height: 19px;
 }
 .ws-definitions {
-  margin: 0 0 35px;
+  margin: 0 0 25px;
 }
 .ws-definitions > div {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 9px;
   border-bottom: 1px solid var(--line);
-  padding: 14px 0;
-  font-size: 15px;
+  padding: 10px 0;
+  font-size: 12px;
 }
 .ws-definitions dt {
   color: var(--muted);
@@ -684,60 +667,60 @@ button {
   text-align: right;
 }
 .ws-definitions .ws-status {
-  font-size: 15px;
-  gap: 8px;
+  font-size: 12px;
+  gap: 6px;
 }
 .ws-definitions .ws-status i {
-  width: 9px;
-  height: 9px;
+  width: 6px;
+  height: 6px;
 }
-.ws-article p:not(.ws-lede) {
-  font-size: 18px;
+.ws-article p:not(.ws-lede):not(.ws-pageheader-description) {
+  font-size: 13px;
   line-height: 1.7;
   color: var(--muted);
   max-width: 66ch;
 }
 .ws-articlemeta {
   display: flex;
-  gap: 10px;
+  gap: 7px;
   align-items: center;
   border-block: 1px solid var(--line);
-  padding: 13px 0;
+  padding: 9px 0;
   color: var(--subtle);
-  font-size: 14px;
-  margin-bottom: 28px;
+  font-size: 12px;
+  margin-bottom: 20px;
 }
 .ws-dropdown {
   position: absolute;
   z-index: 8;
   left: 0;
-  top: calc(100% + 5px);
+  top: calc(100% + 4px);
   width: max-content;
-  max-width: min(340px, 85vw);
-  max-height: 320px;
+  max-width: min(245px, 85vw);
+  max-height: 230px;
   overflow: auto;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 5px;
-  box-shadow: 0 8px 28px #2020241b;
+  border-radius: 9px;
+  padding: 4px;
+  box-shadow: 0 6px 20px #2020241b;
   animation: ws-enter var(--motion) ease-out;
 }
 .ws-brand-wrap .ws-dropdown {
-  left: 14px;
-  right: 14px;
+  left: 10px;
+  right: 10px;
   width: auto;
 }
 .ws-dropdown button,
 .ws-searchresults button {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 6px;
   width: 100%;
-  border-radius: 6px;
-  padding: 10px;
+  border-radius: 4px;
+  padding: 7px;
   text-align: left;
-  font-size: 15px;
+  font-size: 12px;
   letter-spacing: -0.02em;
 }
 .ws-dropdown button:hover,
@@ -750,18 +733,18 @@ button {
 }
 .ws-drop-label {
   display: block;
-  padding: 7px 10px;
+  padding: 5px 7px;
   font-size: 12px;
 }
 .ws-dialog {
   color: var(--ink);
   font-family: var(--ui-font);
-  width: min(440px, calc(100vw - 32px));
+  width: min(317px, calc(100vw - 32px));
   max-height: 85dvh;
-  padding: 23px;
-  border-radius: 15px;
+  padding: 17px;
+  border-radius: 11px;
   border: 1px solid var(--line);
-  box-shadow: 0 18px 80px #17171b24;
+  box-shadow: 0 13px 58px #17171b24;
 }
 .ws-dialog[open] {
   animation: ws-enter var(--motion) ease-out;
@@ -773,44 +756,44 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 15px;
+  gap: 9px;
+  margin-bottom: 11px;
 }
 .ws-dialoghead h2 {
-  font-size: 22px;
+  font-size: 16px;
   font-weight: 590;
   letter-spacing: -0.045em;
   margin: 0;
 }
 .ws-dialog p {
-  margin: 14px 0 20px;
+  margin: 10px 0 14px;
 }
 .ws-actions {
   justify-content: flex-end;
-  margin-top: 20px;
-  gap: 8px;
+  margin-top: 14px;
+  gap: 6px;
 }
 .ws-field {
   display: grid;
-  gap: 8px;
-  font-size: 14px;
+  gap: 6px;
+  font-size: 12px;
   color: var(--muted);
 }
 .ws-field input {
-  padding: 10px;
+  padding: 7px;
   color: var(--ink);
 }
 .ws-dialog .ws-definitions {
   margin: 0;
 }
 .ws-searchmodal {
-  width: min(590px, calc(100vw - 32px));
+  width: min(425px, calc(100vw - 32px));
 }
 .ws-searchmodal .ws-inputgroup {
   width: 100%;
 }
 .ws-searchresults {
-  margin-top: 12px;
+  margin-top: 9px;
   max-height: 45dvh;
   overflow: auto;
 }
@@ -827,7 +810,7 @@ button {
 @keyframes ws-enter {
   from {
     opacity: 0;
-    transform: translateY(-3px);
+    transform: translateY(-2.2px);
   }
   to {
     opacity: 1;
@@ -875,6 +858,8 @@ button {
   }
   .ws-navitem {
     gap: 12px;
+    height: 44px;
+    font-size: 15px;
   }
   .ws-row-status {
     min-width: 90px;
@@ -940,6 +925,9 @@ button {
   .ws-sidebar.is-open {
     transform: translateX(0);
     visibility: visible;
+  }
+  .ws-dialog {
+    width: calc(100vw - 32px);
   }
   .ws-app .ws-scrim {
     display: block;
@@ -1033,9 +1021,6 @@ button {
   .ws-page {
     padding-top: 38px;
   }
-  .ws-pagehead {
-    margin-bottom: 17px;
-  }
   .ws-page h1 {
     font-size: 34px;
   }
@@ -1115,9 +1100,6 @@ button {
     left: auto;
     right: 0;
   }
-  .ws-pagehead {
-    align-items: start;
-  }
   .ws-toolbar {
     flex-wrap: wrap;
     gap: 8px;
@@ -1144,7 +1126,7 @@ button {
 }
 
 .ws-dialog.ws-settings-modal {
-  width: min(580px, calc(100vw - 32px));
+  width: min(418px, calc(100vw - 32px));
 }
 
 @media (max-width: 960px) and (max-height: 740px) {
@@ -1160,43 +1142,134 @@ button {
 }
 
 .ws-agent-context {
-  padding: 20px 0;
-  margin-bottom: 16px;
+  padding: 14px 0;
+  margin-bottom: 12px;
   border-bottom: 1px solid var(--line);
 }
 .ws-agent-context h3 {
   margin: 0;
   font-weight: 590;
-  font-size: 18px;
+  font-size: 15px;
 }
 .ws-agent-context p {
-  margin: 6px 0 14px;
+  margin: 4px 0 10px;
 }
-
-.ws-crumbs {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 15px;
-  letter-spacing: normal;
-}
-.ws-crumbs button {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  text-align: left;
-}
-.ws-crumbs button:hover { text-decoration: underline; }
-.ws-crumbs svg, .ws-crumbs span { flex: none; color: var(--muted); }
-.ws-dialog .ws-field + .ws-field { margin-top: 16px; }
+.ws-dialog .ws-field + .ws-field { margin-top: 12px; }
 .ws-field select, .ws-field textarea {
   width: 100%;
   box-sizing: border-box;
   resize: vertical;
-  padding: 10px;
+  padding: 7px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 6px;
   color: var(--ink);
   font: inherit;
+}
+
+/* Shared page header: breadcrumb, title + status, actions, meta line, description. */
+.ws-app .ws-source {
+  margin-left: auto;
+  padding: 5px 11px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--subtle);
+  letter-spacing: -0.03em;
+}
+.ws-pageheader {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 20px;
+  min-width: 0;
+}
+.ws-breadcrumb ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 0 -4px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+  letter-spacing: -0.01em;
+}
+.ws-breadcrumb li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ws-breadcrumb button,
+.ws-breadcrumb span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ws-breadcrumb button {
+  min-height: 24px;
+  max-width: 100%;
+  padding: 2px 4px;
+  border-radius: 4px;
+  color: var(--muted);
+  text-align: left;
+}
+.ws-breadcrumb button:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.ws-breadcrumb svg {
+  flex: none;
+  color: var(--subtle);
+}
+.ws-pageheader-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+.ws-pageheader-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.ws-app .ws-pageheader h1 {
+  margin: 0;
+  font-size: clamp(26px, 2.16vw, 33px);
+  font-weight: 520;
+  line-height: 1.1;
+  letter-spacing: -0.065em;
+  overflow-wrap: anywhere;
+}
+.ws-pageheader-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ws-pageheader-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.ws-pageheader-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.ws-pageheader-description {
+  max-width: 62ch;
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--muted);
+  letter-spacing: -0.018em;
 }

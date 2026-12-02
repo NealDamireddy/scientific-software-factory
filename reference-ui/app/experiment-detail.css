@@ -63,10 +63,6 @@
 .ex-detail strong {
   font-weight: 560;
 }
-.ex-back,
-.ex-breadcrumb,
-.ex-meta,
-.ex-meta span,
 .ex-kicker,
 .ex-status,
 .ex-actions,
@@ -80,36 +76,6 @@
   display: inline-flex;
   align-items: center;
 }
-.ex-back {
-  padding: 5px 0;
-  gap: 7px;
-  background: transparent;
-  border: 0;
-  color: var(--muted);
-  font-size: 13px !important;
-}
-.ex-back:hover {
-  color: var(--ink);
-}
-.ex-breadcrumb {
-  display: flex;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--muted);
-  margin: 32px 0 10px;
-}
-.ex-title {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.ex-meta {
-  gap: 18px;
-  margin: 13px 0 26px;
-  flex-wrap: wrap;
-}
-.ex-meta span,
 .ex-kicker {
   gap: 7px;
   font-size: 13px;
@@ -529,9 +495,6 @@
 @media (max-width: 700px) {
   .ex-detail {
     padding: 20px 17px 48px;
-  }
-  .ex-breadcrumb {
-    margin-top: 20px;
   }
   .ex-section-head {
     align-items: flex-start;

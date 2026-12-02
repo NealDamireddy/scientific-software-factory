@@ -18,6 +18,7 @@ import {
   Wrench,
 } from "lucide-react";
 import "./extensions.css";
+import PageHeader from "./page-header";
 
 import Modal from "./modal";
 import RecordReview from "./record-review";
@@ -243,9 +244,12 @@ export function ExtensionPage({
   }
   return (
     <section className="ws-page ext-page">
-      <div className="ws-pagehead">
-        <h1>{isConnector ? "Connectors" : "Skills"}</h1>
-        <div className="ext-header-actions">
+      <PageHeader
+        title={isConnector ? "Connectors" : "Skills"}
+        description={isConnector
+          ? "Manage the tools and data sources available to this workspace."
+          : "Choose the research skills enabled in this demo workspace."}
+        actions={<>
           {!isConnector && (
             <button
               className="ws-button"
@@ -263,13 +267,8 @@ export function ExtensionPage({
             <Plus size={16} />
             Add {kind}
           </button>
-        </div>
-      </div>
-      <p className="ws-lede">
-        {isConnector
-          ? "Manage the tools and data sources available to this workspace."
-          : "Choose the research skills enabled in this demo workspace."}
-      </p>
+        </>}
+      />
       {entries.length > 0 && (
         <>
           <div className="ws-sectionhead">

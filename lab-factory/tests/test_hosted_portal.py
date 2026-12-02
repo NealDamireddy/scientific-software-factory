@@ -37,12 +37,10 @@ def test_api_only_host_returns_404_for_unregistered_routes(client):
     assert client.get("/api/missing").status_code == 404
 
 
-def test_combined_portal_mount_preserves_api_and_mcp_routes(tmp_path, monkeypatch):
+def test_combined_portal_serves_only_the_workspace(tmp_path, monkeypatch):
     public = tmp_path / "public"
-    archive = public / "evolve" / "b12"
-    archive.mkdir(parents=True)
-    (public / "index.html").write_text("<h1>Reviewer</h1>")
-    (archive / "index.html").write_text("<h1>Archived B12</h1>")
+    (public / "research").mkdir(parents=True)
+    (public / "research" / "index.html").write_text("<h1>Workspace</h1>")
     # Files cannot shadow service namespaces, even for an unregistered API path.
     (public / "api").mkdir()
     (public / "api" / "missing").write_text("not an API response")
@@ -50,13 +48,25 @@ def test_combined_portal_mount_preserves_api_and_mcp_routes(tmp_path, monkeypatc
     monkeypatch.setenv("LABFACTORY_PUBLIC_REVIEW", "1")
     monkeypatch.setenv("LABFACTORY_AGENTS", "{}")
     with TestClient(make_portal(public)) as local:
-        assert local.get("/").raise_for_status().text == "<h1>Reviewer</h1>"
-        assert local.get("/evolve/b12/").raise_for_status().text == "<h1>Archived B12</h1>"
+        assert local.get("/").raise_for_status().text == "<h1>Workspace</h1>"
+        moved = local.get("/index.html", follow_redirects=False)
+        assert moved.status_code == 307 and moved.headers["location"] == "/"
+        assert local.get("/evolve/b12/").status_code == 404
         assert local.get("/api/experiments").raise_for_status().json() == {"experiments": []}
         missing = local.get("/api/missing")
         assert missing.status_code == 404 and "error" in missing.json()
         for path in ("/mcp", "/mcp/"):
             assert local.post(path, json={}).status_code == 401
+
+
+def test_vercel_serves_only_the_workspace():
+    root = Path(__file__).parents[1]
+    config = json.loads((root / "vercel.json").read_text())
+    assert config["redirects"] == [{"source": "/index.html", "destination": "/", "permanent": False}]
+    assert [rule["source"] for rule in config["headers"]] == ["/(.*)"]
+    policy = next(h["value"] for h in config["headers"][0]["headers"] if h["key"] == "Content-Security-Policy")
+    assert "script-src 'self'" in policy
+    assert not (root / "public" / "index.html").exists()
 
 
 def test_b12_browser_example_checks_approval_and_stores_result(client):

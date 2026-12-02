@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workspace-only main · Implementation plan</title>
+<style>
+  :root {
+    --bg: #f7f8f5; --panel: #ffffff; --ink: #1d2320; --muted: #5d6762; --line: #dfe3de;
+    --accent: #1f5f45; --accent-soft: #e6f0ea; --warn: #8a5a00; --warn-soft: #fbf2dc;
+    --code: #f1f3ef; --done: #8a948f;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #131715; --panel: #1b201d; --ink: #e6ebe7; --muted: #9aa49f; --line: #2c332f;
+      --accent: #7cc4a0; --accent-soft: #1f2d26; --warn: #e3b55c; --warn-soft: #2e2716; --code: #20262299; --done: #6b746f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.5; font-size: 15px; }
+  header.top { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .top-inner { max-width: 1080px; margin: 0 auto; padding: 12px 24px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  .top h1 { font-size: 17px; margin: 0; flex: 1 1 auto; }
+  .progress { flex: 0 0 220px; height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; }
+  .progress > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .count { color: var(--muted); font-size: 13px; min-width: 90px; text-align: right; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; }
+  .filters button { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 99px; padding: 3px 11px; font-size: 13px; cursor: pointer; }
+  .filters button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+  main { max-width: 1080px; margin: 0 auto; padding: 24px; }
+  section.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 22px; margin: 0 0 18px; }
+  h2 { font-size: 20px; margin: 0 0 10px; }
+  h3 { font-size: 15px; margin: 16px 0 6px; }
+  .meta dt { font-weight: 600; margin-top: 8px; }
+  .meta dd { margin: 2px 0 0; }
+  .note { background: var(--accent-soft); border-left: 3px solid var(--accent); padding: 10px 14px; border-radius: 6px; margin: 10px 0; }
+  .warn { background: var(--warn-soft); border-left: 3px solid var(--warn); padding: 10px 14px; border-radius: 6px; margin: 10px 0; }
+  code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre { position: relative; background: var(--code); padding: 12px 14px; border-radius: 8px; overflow-x: auto; font-size: 13px; margin: 6px 0 10px; }
+  pre code { background: none; padding: 0; }
+  pre .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+  .waves { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 8px 0 4px; }
+  .wave { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .wave strong { display: block; font-size: 13px; color: var(--muted); }
+  .wave span { font-size: 14px; }
+  article.task { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin: 0 0 18px; }
+  article.task > summary, article.task > header { list-style: none; }
+  .task-head { display: flex; gap: 10px; align-items: baseline; padding: 14px 22px; cursor: pointer; border-bottom: 1px solid var(--line); }
+  .task-head h2 { margin: 0; font-size: 17px; flex: 1; }
+  .tag { font-size: 12px; border-radius: 99px; padding: 2px 9px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+  .tag.owner { background: var(--warn-soft); color: var(--warn); }
+  .task-body { padding: 6px 22px 16px; }
+  .task.collapsed .task-body { display: none; }
+  .task.complete .task-head h2 { color: var(--done); text-decoration: line-through; }
+  ul.files, ul.iface { margin: 4px 0 8px; padding-left: 20px; }
+  ol.steps { list-style: none; margin: 6px 0; padding: 0; }
+  ol.steps > li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; padding: 8px 0; border-top: 1px dashed var(--line); }
+  ol.steps > li:first-child { border-top: 0; }
+  ol.steps input { margin-top: 4px; width: 16px; height: 16px; accent-color: var(--accent); }
+  ol.steps li.checked > div { color: var(--done); }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; margin: 6px 0; }
+  th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }
+  .hidden { display: none !important; }
+  footer { color: var(--muted); font-size: 13px; text-align: center; padding: 10px 0 40px; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <h1>Workspace-only main · Implementation plan</h1>
+    <div class="filters" role="group" aria-label="Show tasks">
+      <button type="button" data-filter="all" aria-pressed="true">All</button>
+      <button type="button" data-filter="0">Wave 0</button>
+      <button type="button" data-filter="1">Wave 1</button>
+      <button type="button" data-filter="2">Wave 2</button>
+      <button type="button" data-filter="3">Wave 3</button>
+      <button type="button" data-filter="open">Unfinished</button>
+    </div>
+    <div class="progress" aria-hidden="true"><i id="bar"></i></div>
+    <span class="count" id="count" aria-live="polite"></span>
+  </div>
+</header>
+
+<main>
+<section class="card">
+  <div class="note"><strong>For agentic workers:</strong> REQUIRED SUB-SKILL: use superpowers:subagent-driven-development to implement this plan task by task. Each step is a checkbox; tick it when its result is checked. Read the spec before your task.</div>
+  <dl class="meta">
+    <dt>Goal</dt>
+    <dd>Main deploys only the researcher workspace (with Work orders and Reference library under Lab operations), hides every other operator screen from the frontend, and moves EVOLVE and the unconnected Lab Factory web app to an archive branch.</dd>
+    <dt>Architecture</dt>
+    <dd>Route visibility lives in one small module in <code>reference-ui</code> that the workspace uses for navigation and redirects; the embedded reviewer (<code>lab-factory/public</code>) loses its links to hidden screens. The portal build and server stop staging EVOLVE and redirect old reviewer and EVOLVE URLs to <code>/</code>. Root-level EVOLVE files, <code>lab-factory/web</code> and their CI leave main; one new workflow covers the workspace.</dd>
+    <dt>Tech stack</dt>
+    <dd>Next.js static export (<code>reference-ui</code>, Node 22), vanilla JS reviewer module, Starlette (Python 3.13, <code>uv --locked</code>), Playwright 1.65.1 integrated tests, Vercel, GitHub Actions.</dd>
+    <dt>Spec</dt>
+    <dd><code>lab-factory/docs/specs/2026-12-01-workspace-only-main-design.md</code> (approved)</dd>
+  </dl>
+</section>
+
+<section class="card">
+  <h2>Global constraints</h2>
+  <ul>
+    <li>Branch <code>archive/evolve</code> is pushed at <code>5f63b41</code> before any removal is pushed.</li>
+    <li>All work lands on <code>claude/zealous-ride-h8lzde</code> and reaches main through one pull request. Nothing is pushed to main directly.</li>
+    <li>The sidebar keeps its single <b>Lab operations</b> item (it opens Work orders). The search palette's Lab group offers exactly <b>Work orders</b> and <b>Reference library</b>; the embedded reviewer's tab bar shows exactly <b>Work orders</b> and <b>References</b>.</li>
+    <li>Buttons-only screens: <code>analysis</code> (Tabular analysis, incl. <code>#analysis/new</code>) and <code>context</code> (Lab context). Fully hidden: <code>agents</code>, <code>memory</code>, <code>b12</code>, <code>honey</code>; a direct URL to any of them lands on <code>#orders</code>.</li>
+    <li>The reviewer markup lives in <code>lab-factory/templates/reviewer.html</code>, outside the deployed <code>lab-factory/public/</code>, so no <code>index.html</code> at the site root can win over the rewrite of <code>/</code> to the workspace on Vercel. <code>/index.html</code> redirects to <code>/</code> (non-permanent), locally and on Vercel. Nothing EVOLVE is served: <code>/evolve/*</code> answers 404.</li>
+    <li>Main's ruleset ("EVOLVE main integration") requires the checks <code>Scientific integration</code>, <code>Production build and browser regressions</code> and <code>PostgreSQL contracts</code>, which this work deletes. Before merge the owner replaces them with <code>Workspace typecheck and unit tests</code>, <code>Workspace build and browser tests</code> and <code>backend</code>. Workflows that provide required checks run on every pull request (no <code>paths</code> filter on <code>pull_request</code>).</li>
+    <li>API and MCP paths are unchanged: <code>/api/*</code>, <code>/mcp</code>. The hidden screens' code and API routes stay.</li>
+    <li>Content-Security-Policy keeps <code>script-src 'self'</code> on every page.</li>
+    <li>Historical specs and plans under <code>lab-factory/docs/specs</code> and <code>lab-factory/docs/plans</code> are not edited.</li>
+    <li>Every commit message ends with the two trailer lines: <code>Co-Authored-By: Claude Opus 5.5 &lt;noreply@anthropic.com&gt;</code> and <code>Claude-Session: https://claude.ai/code/session_012WxettG8A9ukDEVquKsNXV</code>.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>Review focus</h2>
+  <p>Failure modes the spec implies that are easy to miss. Each has a test in the task named.</p>
+  <table>
+    <tr><th>Input or condition</th><th>Expected</th><th>Pinned in</th></tr>
+    <tr><td>An old bookmark: <code>/#b12</code>, <code>/#honey</code>, <code>/#agents</code>, <code>/#memory?lab=x</code>, <code>/index.html</code></td><td>Lands on Work orders or the workspace, never a blank page or the old reviewer</td><td>Task 1 (unit), Task 3 (server), Task 7 (browser)</td></tr>
+    <tr><td>Opening a B12 or tabular work order by clicking it in the Work orders list</td><td>Full order detail; its back link goes to a visible screen</td><td>Task 2 (back link), Task 7 (from the list)</td></tr>
+    <tr><td>The Vercel build: Root Directory <code>lab-factory</code>, a clean checkout, nothing installed at the repository root</td><td>Builds the workspace without the root Next app or EVOLVE files, and <code>/</code> is the workspace, not a reviewer page</td><td>Task 0 (template out of <code>public/</code>), Task 3 (clean build), Task 4 (clean build)</td></tr>
+    <tr><td>A fresh <code>npm ci &amp;&amp; npm start</code> on a machine that never built EVOLVE</td><td>The server starts and serves the workspace</td><td>Task 4 step 4</td></tr>
+    <tr><td>A buttons-only screen (<code>#analysis/new</code>, <code>#context</code>) opened from a workspace button</td><td>Renders inside the workspace with Lab operations highlighted, not the home page</td><td>Task 1 (unit), Task 7 (browser)</td></tr>
+    <tr><td>Any workspace page under the deployed headers</td><td>The CSP keeps <code>script-src 'self'</code> and the page raises no CSP violations or console errors (this replaces the check in the deleted <code>navigation.spec.mjs</code>)</td><td>Task 7</td></tr>
+  </table>
+</section>
+
+<section class="card">
+  <h2>Execution</h2>
+  <p>The orchestrating session runs wave 0 itself, then dispatches one fresh implementer agent per task in its own git worktree branched from the current tip of <code>claude/zealous-ride-h8lzde</code>. After each implementer reports, a fresh reviewer checks that task against this plan and the spec; the orchestrator merges approved tasks into the branch in task order. After wave 1 is merged, the orchestrator runs <code>npm run build:lab</code> and the integrated suite once; the only expected failure is <code>navigation.spec.mjs</code>, which task 4 deletes. Wave 2 starts after that; wave 3 after everything else.</p>
+  <div class="waves">
+    <div class="wave"><strong>Wave 0 · orchestrator</strong><span>Task 0 Archive and test setup</span></div>
+    <div class="wave"><strong>Wave 1 · parallel</strong><span>Tasks 1, 2, 3, 5, 6</span></div>
+    <div class="wave"><strong>Wave 2</strong><span>Task 4 Remove EVOLVE (needs task 3)</span></div>
+    <div class="wave"><strong>Wave 3 · orchestrator + agent</strong><span>Task 7 Surface check, verification, PR</span></div>
+  </div>
+  <div class="warn"><b>Environment notes for every agent.</b> Install before testing: <code>npm ci</code> at the root, <code>(cd reference-ui &amp;&amp; npm ci)</code>, and <code>(cd lab-factory &amp;&amp; uv sync --locked)</code>. Typecheck <code>reference-ui</code> with <code>npm run typecheck</code> there, never a bare <code>npx tsc</code>. Run Playwright with <code>PLAYWRIGHT_CHROMIUM_EXECUTABLE=/opt/pw-browsers/chromium</code> and your own <code>PLAYWRIGHT_PORT</code> (task 2 uses 4201, reviewers 4210+, the orchestrator 4196). Never run <code>playwright install</code>. Before task 3 is merged, <code>npm run build:lab</code> also builds EVOLVE and takes several minutes; run long commands with a generous timeout. Never push; the orchestrator pushes.</div>
+</section>
+
+<!-- ======================= TASK 0 ======================= -->
+<article class="task" data-wave="0" id="task-0">
+  <div class="task-head"><h2>Task 0: Archive EVOLVE, move the reviewer template out of the site root, prepare test runs</h2><span class="tag owner">orchestrator</span><span class="tag">wave 0</span></div>
+  <div class="task-body">
+    <h3>Files</h3>
+    <ul class="files">
+      <li>Remote: branch <code>archive/evolve</code> at <code>5f63b41</code></li>
+      <li>Move: <code>lab-factory/public/index.html</code> → <code>lab-factory/templates/reviewer.html</code> (drop its <code>&lt;script src="/reviewer-entry.js"&gt;</code> tag)</li>
+      <li>Delete: <code>lab-factory/public/reviewer-entry.js</code> (only the standalone page used it)</li>
+      <li>Modify: <code>reference-ui/app/lab-operations.tsx:6</code> (import path), <code>reference-ui/next.config.mjs:6</code> (rule <code>test: /reviewer\.html$/</code>)</li>
+      <li>Modify: <code>playwright.integrated.config.mjs</code></li>
+    </ul>
+    <h3>Interfaces</h3>
+    <ul class="iface">
+      <li>Produces: the reviewer markup at <code>lab-factory/templates/reviewer.html</code> (task 2 edits it); <code>lab-factory/public/</code> has no <code>index.html</code>.</li>
+      <li>Produces: <code>npm run test:lab</code> honours <code>PLAYWRIGHT_CHROMIUM_EXECUTABLE</code> (as <code>use.launchOptions.executablePath</code>) and <code>PLAYWRIGHT_PORT</code> (default 4196, used for <code>baseURL</code> and the server's <code>--port</code>).</li>
+    </ul>
+    <ol class="steps">
+      <li><input type="checkbox"><div>Push the archive and confirm it on GitHub:
+<pre><code>git push origin 5f63b41dc760c1b46ae4e4bc0497625454c449a1:refs/heads/archive/evolve
+git ls-remote origin refs/heads/archive/evolve</code></pre>Expected: the second command prints <code>5f63b41dc760c1b46ae4e4bc0497625454c449a1	refs/heads/archive/evolve</code>.</div></li>
+      <li><input type="checkbox"><div>Move the template and delete the entry script as listed; update the import and the Next rule. Make the integrated config read both environment variables (same pattern as <code>lab-factory/web/playwright.config.ts</code>).</div></li>
+      <li><input type="checkbox"><div>Run <code>(cd reference-ui &amp;&amp; npm run typecheck)</code>, then <code>npm run build:lab &amp;&amp; PLAYWRIGHT_CHROMIUM_EXECUTABLE=/opt/pw-browsers/chromium npm run test:lab -- --trace off</code>. Expected: typecheck clean, <code>18 passed</code>, and <code>ls lab-factory/public/index.html</code> fails.</div></li>
+      <li><input type="checkbox"><div>Commit (<code>Keep the reviewer markup out of the deployed site root</code>) and push the branch. Every wave-1 worktree branches from this commit.</div></li>
+    </ol>
+  </div>
+</article>
+
+<!-- ======================= TASK 1 ======================= -->
+<article class="task" data-wave="1" id="task-1">
+  <div class="task-head"><h2>Task 1: Workspace routes — show two entries, redirect hidden screens</h2><span class="tag">wave 1</span></div>
+  <div class="task-body">
+    <h3>Files</h3>
+    <ul class="files">
+      <li>Create: <code>reference-ui/app/lab-routes.ts</code></li>
+      <li>Create: <code>reference-ui/app/lab-routes.test.mjs</code></li>
+      <li>Modify: <code>reference-ui/app/lab-operations.tsx:8-12</code> (move <code>labViews</code> out; re-export it)</li>
+      <li>Modify: <code>reference-ui/app/workspace.tsx</code> (import at line 53; <code>onLocation</code> at ~330; search results at ~649)</li>
+      <li>Modify: <code>tests/integrated/memory.spec.mjs</code> (delete the first two tests, which open <code>/#memory</code>, and the then-unused <code>readFileSync</code> import)</li>
+    </ul>
+    <h3>Interfaces</h3>
+    <ul class="iface">
+      <li>Produces in <code>lab-routes.ts</code>:
+        <code>labViews: Record&lt;string, string&gt;</code> — routes rendered inside the workspace: <code>orders</code> "Work orders", <code>order</code> "Submission review", <code>references</code> "Reference library", <code>analysis</code> "Tabular analysis", <code>context</code> "Lab context";
+        <code>labNavigation: Record&lt;string, string&gt;</code> — <code>orders</code> "Work orders", <code>references</code> "Reference library";
+        <code>hiddenLabRoutes: readonly string[]</code> — <code>["agents", "memory", "b12", "honey"]</code>;
+        <code>visibleLabRoute(route: string): string</code> — returns <code>"orders"</code> when the route's first segment (text before the first <code>/</code> or <code>?</code>) is in <code>hiddenLabRoutes</code>, otherwise the route unchanged.</li>
+      <li>Consumes: nothing from other tasks.</li>
+    </ul>
+    <ol class="steps">
+      <li><input type="checkbox"><div>Write <code>reference-ui/app/lab-routes.test.mjs</code>:
+<pre><code>import { test } from "node:test";
+import assert from "node:assert/strict";
+import { labViews, labNavigation, hiddenLabRoutes, visibleLabRoute } from "./lab-routes.ts";
+
+test("fully hidden lab screens land on work orders", () => {
+  for (const route of ["agents", "memory", "memory?lab=demo", "b12", "honey", "honey/HONEY-1"])
+    assert.equal(visibleLabRoute(route), "orders");
+});
+test("every other route is left alone", () => {
+  for (const route of ["home", "orders", "order/WO-1", "references?q=dye", "analysis", "analysis/new",
+                       "context", "project/lab:p1", "procedures", "memoryless"])
+    assert.equal(visibleLabRoute(route), route);
+});
+test("navigation offers only work orders and the reference library", () => {
+  assert.deepEqual(Object.entries(labNavigation), [["orders", "Work orders"], ["references", "Reference library"]]);
+});
+test("buttons-only screens render; hidden ones do not", () => {
+  for (const route of ["orders", "order", "references", "analysis", "context"]) assert.ok(Object.hasOwn(labViews, route));
+  for (const route of hiddenLabRoutes) assert.ok(!Object.hasOwn(labViews, route));
+});</code></pre></div></li>
+      <li><input type="checkbox"><div>Run <code>cd reference-ui &amp;&amp; node --test app/lab-routes.test.mjs</code>. Expected: FAIL (cannot find <code>./lab-routes.ts</code>).</div></li>
+      <li><input type="checkbox"><div>Create <code>lab-routes.ts</code> with the four exports above (no React imports). In <code>lab-operations.tsx</code>, delete the local <code>labViews</code> and re-export it from <code>./lab-routes</code> so existing imports keep working.</div></li>
+      <li><input type="checkbox"><div>In <code>workspace.tsx</code>: in <code>onLocation</code>, after the existing <code>analysis/drift</code> rewrite, if <code>visibleLabRoute(hash) !== hash</code> then <code>window.history.replaceState(null, "", "#" + next)</code> and <code>setRoute(next)</code> (same pattern as the drift rewrite). Build the search palette's "Lab" results from <code>labNavigation</code> instead of <code>labViews</code>. Leave <code>labView</code> rendering and <code>headerName</code> on <code>labViews</code>.</div></li>
+      <li><input type="checkbox"><div>Delete the tests <code>memory panel verifies an observed note</code> and <code>memory panel names reuse requests and what changed</code> from <code>tests/integrated/memory.spec.mjs</code>, and its unused <code>readFileSync</code> import; keep the third test.</div></li>
+      <li><input type="checkbox"><div>Run <code>cd reference-ui &amp;&amp; node --test 'app/**/*.test.mjs' &amp;&amp; npm run typecheck</code>. Expected: 71 tests pass, typecheck clean.</div></li>
+      <li><input type="checkbox"><div>Commit: <code>Offer only work orders and references in the workspace, and send hidden screens to work orders</code>.</div></li>
+    </ol>
+  </div>
+</article>
+
+<!-- ======================= TASK 2 ======================= -->
+<article class="task" data-wave="1" id="task-2">
+  <div class="task-head"><h2>Task 2: Embedded reviewer — two tabs, no links into hidden screens</h2><span class="tag">wave 1</span></div>
+  <div class="task-body">
+    <h3>Files</h3>
+    <ul class="files">
+      <li>Modify: <code>lab-factory/templates/reviewer.html</code> (from task 0): the <code>&lt;nav id="nav"&gt;</code> links, and the sign-in intro link "Browse the EVOLVE demos and recorded evidence" (<code>href="/evolve/"</code>)</li>
+      <li>Modify: <code>lab-factory/public/app.js</code> — back link ~466-468, "Connect a coding agent" ~518-523, EVOLVE link ~614-618, "Open honey moisture analysis" ~910-914</li>
+      <li>Create: <code>tests/integrated/workspace-surface.spec.mjs</code></li>
+    </ul>
+    <h3>Interfaces</h3>
+    <ul class="iface"><li>Produces: <code>tests/integrated/workspace-surface.spec.mjs</code>, which task 7 extends. Consumes nothing.</li></ul>
+    <ol class="steps">
+      <li><input type="checkbox"><div>Create <code>tests/integrated/workspace-surface.spec.mjs</code> with two tests:
+        <ul>
+          <li><code>the embedded reviewer offers only work orders and references</code>: <code>page.goto("/#orders")</code>; the links inside <code>page.getByRole("navigation", { name: "Workspace", exact: true })</code> have texts exactly <code>["Work orders", "References"]</code>.</li>
+          <li><code>an assay order returns to work orders and offers no agent setup</code>: create a B12 agent order with <code>request.post("/api/b12/orders", { data: { mode: "agent" }, headers: { Origin: baseURL } })</code> (201, body <code>{ id }</code>); <code>page.goto("/#order/" + id)</code>; wait until "This order is open for an agent to claim." is visible; then the link <code>← Work orders</code> has <code>href</code> <code>#orders</code> and <code>page.getByRole("link", { name: "Connect a coding agent" })</code> has count 0.</li>
+          <li>In the first test, also assert <code>page.locator('a[href^="/evolve"]')</code> has count 0.</li>
+        </ul></div></li>
+      <li><input type="checkbox"><div>Run <code>npm run build:lab</code> (several minutes: it still builds EVOLVE in this worktree), then <code>PLAYWRIGHT_PORT=4201 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/opt/pw-browsers/chromium npx playwright test --config playwright.integrated.config.mjs workspace-surface --trace off</code>. Expected: both FAIL.</div></li>
+      <li><input type="checkbox"><div>In <code>reviewer.html</code>, keep only the <code>Work orders</code> and <code>References</code> links in <code>&lt;nav id="nav"&gt;</code>, and remove the EVOLVE link from the sign-in intro.</div></li>
+      <li><input type="checkbox"><div>In <code>app.js</code>: the order back link targets <code>#analysis</code> ("← Analysis workspace") for tabular orders, the reference library for briefed orders, otherwise <code>#orders</code> ("← Work orders") — honey and B12 orders no longer point at <code>#honey</code>/<code>#b12</code>. Remove the "Connect a coding agent" link, the "View the recorded EVOLVE dilution experiment" link and the "Open honey moisture analysis" link. Keep "Procedure drafts" and "New analysis".</div></li>
+      <li><input type="checkbox"><div>Re-run <code>npm run build:lab</code> and the command from step 2. Expected: 2 passed. Then the whole suite: <code>PLAYWRIGHT_PORT=4201 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/opt/pw-browsers/chromium npm run test:lab -- --trace off</code>. Expected: no failures except <code>navigation.spec.mjs</code>, which follows the removed EVOLVE tab (task 4 deletes it). If any other test reaches a hidden screen through a removed tab, change it to use the workspace button or URL instead.</div></li>
+      <li><input type="checkbox"><div>Commit: <code>Keep the embedded reviewer to work orders and references</code>.</div></li>
+    </ol>
+  </div>
+</article>
+
+<!-- ======================= TASK 3 ======================= -->
+<article class="task" data-wave="1" id="task-3">
+  <div class="task-head"><h2>Task 3: Build and serve the workspace without EVOLVE</h2><span class="tag">wave 1</span></div>
+  <div class="task-body">
+    <h3>Files</h3>
+    <ul class="files">
+      <li>Modify: <code>lab-factory/scripts/build_portal.mjs</code> (reduce to running <code>build_research.mjs</code>, passing through its arguments)</li>
+      <li>Modify: <code>lab-factory/scripts/serve_portal.py:141-142</code> (require only <code>public/research/index.html</code>; the message names only the researcher workspace)</li>
+      <li>Modify: <code>lab-factory/src/labfactory/hosted.py</code> <code>make_portal</code> (~892-909)</li>
+      <li>Modify: <code>lab-factory/vercel.json</code> (add <code>redirects</code>; one CSP rule for <code>/(.*)</code>)</li>
+      <li>Modify: <code>reference-ui/next.config.mjs:12</code> (drop <code>"/evolve/:path*"</code> from the fallback list)</li>
+      <li>Modify: <code>lab-factory/.gitignore</code> (drop <code>/public/evolve/</code>), <code>lab-factory/src/lab_codex_worker/__init__.py:1</code> (docstring: Lab Factory only)</li>
+      <li>Test: <code>lab-factory/tests/test_hosted_portal.py</code></li>
+    </ul>
+    <h3>Interfaces</h3>
+    <ul class="iface"><li>Produces: <code>node lab-factory/scripts/build_portal.mjs [--check]</code> builds or verifies <code>lab-factory/public/research/</code> only and reads nothing from the repository root except <code>reference-ui/</code>. <code>make_portal(public_directory: Path)</code> keeps its signature. Task 4 relies on both.</li></ul>
+    <ol class="steps">
+      <li><input type="checkbox"><div>In <code>test_hosted_portal.py</code>, replace <code>test_combined_portal_mount_preserves_api_and_mcp_routes</code> with <code>test_combined_portal_serves_only_the_workspace</code>: <code>public/research/index.html</code> = <code>&lt;h1&gt;Workspace&lt;/h1&gt;</code>, plus the existing <code>public/api/missing</code> file and environment setup. Assert:
+<pre><code>assert local.get("/").raise_for_status().text == "&lt;h1&gt;Workspace&lt;/h1&gt;"
+moved = local.get("/index.html", follow_redirects=False)
+assert moved.status_code == 307 and moved.headers["location"] == "/"
+assert local.get("/evolve/b12/").status_code == 404
+# keep the existing /api/experiments, /api/missing and /mcp assertions</code></pre>
+      Add <code>test_vercel_serves_only_the_workspace</code>, loading <code>lab-factory/vercel.json</code>:
+<pre><code>assert config["redirects"] == [{"source": "/index.html", "destination": "/", "permanent": False}]
+assert [rule["source"] for rule in config["headers"]] == ["/(.*)"]
+policy = next(h["value"] for h in config["headers"][0]["headers"] if h["key"] == "Content-Security-Policy")
+assert "script-src 'self'" in policy
+assert not (ROOT / "public" / "index.html").exists()   # ROOT = lab-factory/</code></pre></div></li>
+      <li><input type="checkbox"><div>Run <code>cd lab-factory &amp;&amp; uv run --locked pytest tests/test_hosted_portal.py -q</code>. Expected: the two new tests FAIL.</div></li>
+      <li><input type="checkbox"><div>In <code>make_portal</code>, answer <code>/index.html</code> with <code>RedirectResponse("/")</code> (307) when <code>research/index.html</code> exists. In <code>vercel.json</code>, add exactly that redirect with <code>"permanent": false</code>, and replace the two <code>/evolve</code>-specific CSP rules with one rule on <code>/(.*)</code> carrying the existing headers and the general CSP value unchanged.</div></li>
+      <li><input type="checkbox"><div>Make the remaining edits in this task's file list (build script, server check, Next fallback list, <code>.gitignore</code>, docstring).</div></li>
+      <li><input type="checkbox"><div>Run <code>uv run --locked pytest tests -q</code> in <code>lab-factory</code>. Expected: all pass; <code>pytest --collect-only -q | tail -1</code> reports 874 tests (873 before: one replaced, one added).</div></li>
+      <li><input type="checkbox"><div>Commit: <code>Build and serve only the researcher workspace</code>.</div></li>
+      <li><input type="checkbox"><div>Prove the build as Vercel will run it (Root Directory <code>lab-factory</code>, nothing installed at the root): <code>git worktree add "$(mktemp -d)/clean" HEAD</code>, then in that worktree run only <code>node lab-factory/scripts/build_portal.mjs</code>. Expected: exits 0; <code>lab-factory/public/research/index.html</code> exists; <code>lab-factory/public/evolve</code> and <code>lab-factory/public/index.html</code> do not. Remove the worktree. If anything fails, fix it and amend the commit.</div></li>
+    </ol>
+  </div>
+</article>
+
+<!-- ======================= TASK 5 ======================= -->
+<article class="task" data-wave="1" id="task-5">
+  <div class="task-head"><h2>Task 5: Archive Lab Factory web; one CI workflow for the workspace</h2><span class="tag">wave 1</span></div>
+  <div class="task-body">
+    <h3>Files</h3>
+    <ul class="files">
+      <li>Delete: <code>lab-factory/web/</code>, <code>.github/workflows/lab-factory-web.yml</code></li>
+      <li>Modify: <code>reference-ui/scripts/export-skills.mjs:44-65</code> (stop writing <code>lab-factory/web/lib/sample/research-skills.json</code>; final message mentions only the portable skills)</li>
+      <li>Create: <code>.github/workflows/lab-factory-workspace.yml</code></li>
+      <li>Modify: <code>.github/workflows/lab-factory-backend.yml</code> (drop the <code>paths</code> filter from <code>pull_request</code> only, so its <code>backend</code> check reports on every PR once it is required)</li>
+    </ul>
+    <h3>Interfaces</h3>
+    <ul class="iface"><li>Produces: workflow "Lab Factory workspace" with jobs <code>reference-ui</code> ("Workspace typecheck and unit tests") and <code>integrated</code> ("Workspace build and browser tests"). Task 7 checks both go green.</li></ul>
+    <ol class="steps">
+      <li><input type="checkbox"><div><code>git rm -r lab-factory/web .github/workflows/lab-factory-web.yml</code>, then edit <code>export-skills.mjs</code>. Run <code>cd reference-ui &amp;&amp; node --experimental-strip-types scripts/export-skills.mjs --check</code>. Expected: exits 0 with "Verified … portable skills".</div></li>
+      <li><input type="checkbox"><div>Write the workflow. Triggers: every <code>pull_request</code> to <code>main</code> (no <code>paths</code> filter: its two jobs become required checks), and <code>push</code> to <code>main</code> on paths <code>lab-factory/**</code>, <code>reference-ui/**</code>, <code>tests/integrated/**</code>, <code>package.json</code>, <code>package-lock.json</code>, <code>playwright.integrated.config.mjs</code>, <code>.github/workflows/lab-factory-workspace.yml</code>. Job names exactly <code>Workspace typecheck and unit tests</code> and <code>Workspace build and browser tests</code>. <code>permissions: contents: read</code>; checkout with <code>persist-credentials: false</code> (as the backend workflow).
+        <ul>
+          <li><code>reference-ui</code> job (ubuntu-latest, 10 min, Node 22, working directory <code>reference-ui</code>): <code>npm ci</code>, <code>npm run typecheck</code>, <code>node --test 'app/**/*.test.mjs'</code>, <code>node --experimental-strip-types scripts/export-skills.mjs --check</code>.</li>
+          <li><code>integrated</code> job (ubuntu-latest, 15 min, Node 22, <code>astral-sh/setup-uv@v6</code>): <code>npm ci</code>, <code>uv sync --locked --project lab-factory --python 3.13</code>, <code>npm run build:lab</code>, <code>npx --no-install playwright install --with-deps chromium</code>, <code>npm run test:lab -- --trace off</code>.</li>
+        </ul></div></li>
+      <li><input type="checkbox"><div>Validate the YAML: <code>python3 -c "import yaml,sys; d=yaml.safe_load(open('.github/workflows/lab-factory-workspace.yml')); print(sorted(d['jobs']))"</code>. Expected: <code>['integrated', 'reference-ui']</code>; do the same for the backend workflow and confirm <code>pull_request</code> has no <code>paths</code>. Run the <code>reference-ui</code> job's four commands locally; all pass.</div></li>
+      <li><input type="checkbox"><div>Commit: <code>Archive the sample-data web app and test the workspace in one workflow</code>.</div></li>
+    </ol>
+  </div>
+</article>
+
+<!-- ======================= TASK 6 ======================= -->
+<article class="task" data-wave="1" id="task-6">
+  <div class="task-head"><h2>Task 6: Docs describe Lab Factory only</h2><span class="tag">wave 1</span></div>
+  <div class="task-body">
+    <h3>Files</h3>
+    <ul class="files">
+      <li>Modify: <code>README.md</code> (rewrite)</li>
+      <li>Modify: <code>lab-factory/README.md</code> (lines ~9, ~48, ~210 and any mention of the Lab memory, Agent access, B12 or Honey tabs as UI)</li>
+      <li>Modify: <code>lab-factory/docs/hosted.md</code> (intro, Git deployment, CLI upload, stewardship)</li>
+      <li>Modify: <code>lab-factory/docs/analysis-api.md</code> (line 3 names the removed <b>Analysis</b> tab; EVOLVE mention near line 46)</li>
+      <li>Modify: <code>reference-ui/README.md</code> (line ~20 lists sidebar entries for analysis runs, lab context and agent access; line ~46 points at <b>Agent access</b>)</li>
+    </ul>
+    <h3>Interfaces</h3>
+    <ul class="iface"><li>Consumes: the behaviour in tasks 1–5 as described in the spec (no code). Produces nothing others use.</li></ul>
+    <ol class="steps">
+      <li><input type="checkbox"><div>Root <code>README.md</code>: title "Lab Factory"; keep the heading <code>## Run the app</code> (three docs link to <code>README.md#run-the-app</code>); what the workspace is (projects, experiments, procedures, analysis apps, Work orders and Reference library under Lab operations); run locally (<code>npm ci</code>, <code>npm start</code>, open <code>http://127.0.0.1:8000/</code>); where the backend, CLI and tests live; one line saying the EVOLVE demos and the earlier sample-data web app are kept on branch <code>archive/evolve</code>; license.</div></li>
+      <li><input type="checkbox"><div><code>lab-factory/docs/hosted.md</code>: one deployment serves the workspace at <code>/</code> plus API and MCP. Git deployment: Root Directory <code>lab-factory</code>; include files outside the Root Directory (the build reads <code>reference-ui/</code>); don't skip builds when only outside files change; no command overrides; turn off preview deployments (or give Preview its own empty Blob store) because a preview with production storage variables writes to the live database. CLI upload: <code>npm ci</code> and <code>npm run build:lab</code> build only the workspace. Add: Lab memory stewardship and agent setup are done with <code>labfactory memory …</code>, <code>/api/memory/…</code> and the MCP notes in <code>lab-factory/README.md</code>, since those screens are not in the workspace. Add the owner's GitHub step: main's ruleset must require <code>Workspace typecheck and unit tests</code>, <code>Workspace build and browser tests</code> and <code>backend</code> instead of the removed EVOLVE checks.</div></li>
+      <li><input type="checkbox"><div><code>lab-factory/README.md</code>, <code>analysis-api.md</code> and <code>reference-ui/README.md</code>: remove EVOLVE and <code>/evolve/</code>; describe B12, honey, Lab memory and Agent access through the API, CLI or MCP rather than as tabs. Tabular analysis is reached with <b>Upload readings</b> on a project or <b>New analysis</b> on Work orders; Lab context with <b>Add instrument</b>, <b>Add knowledge</b> or <b>Edit lab context</b>.</div></li>
+      <li><input type="checkbox"><div>Check: <code>git grep -n -i -e evolve -e "lab-factory/web" -- README.md lab-factory/README.md lab-factory/docs/hosted.md lab-factory/docs/analysis-api.md reference-ui/README.md</code>. Expected: only the archive line in <code>README.md</code>. Check every relative link in the five files points at a path that exists after tasks 4 and 5 (none into <code>EVOLVE.md</code>, <code>app/</code>, <code>public/</code>, <code>factory/</code>, <code>lab-factory/web/</code>).</div></li>
+      <li><input type="checkbox"><div>Commit: <code>Describe the workspace-only Lab Factory in the docs</code>.</div></li>
+    </ol>
+  </div>
+</article>
+
+<!-- ======================= TASK 4 ======================= -->
+<article class="task" data-wave="2" id="task-4">
+  <div class="task-head"><h2>Task 4: Remove EVOLVE from the repository root</h2><span class="tag">wave 2 · after task 3</span></div>
+  <div class="task-body">
+    <h3>Files</h3>
+    <ul class="files">
+      <li>Delete: <code>app/</code>, <code>factory/</code>, <code>public/</code>, <code>.sw-factory/</code>, <code>orders/</code>, <code>registry/</code>, <code>generated/</code>, <code>data/</code>, <code>fixtures/</code>, <code>docs/</code>, <code>scripts/</code>, <code>tests/</code> except <code>tests/integrated/</code>, <code>EVOLVE.md</code>, <code>next.config.mjs</code>, <code>tsconfig.json</code>, <code>pyproject.toml</code>, <code>uv.lock</code>, <code>vercel.json</code>, <code>.vercelignore</code>, <code>playwright.config.mjs</code>, <code>tests/integrated/navigation.spec.mjs</code>, <code>.github/workflows/integration.yml</code></li>
+      <li>Delete: <code>lab-factory/src/pyproject.toml</code> (it only let the root <code>pyproject.toml</code> install <code>lab-codex-worker</code>)</li>
+      <li>Modify: <code>package.json</code>, <code>package-lock.json</code>, <code>.gitignore</code></li>
+    </ul>
+    <h3>Interfaces</h3>
+    <ul class="iface"><li>Consumes: task 3's <code>build_portal.mjs</code> (no root Next app needed). Produces root scripts <code>build:lab</code>, <code>start</code> (with <code>prestart</code>), <code>test:lab</code> — names unchanged.</li></ul>
+    <ol class="steps">
+      <li><input type="checkbox"><div><code>git rm -r</code> the paths above. Keep <code>.agents/</code>, <code>skills-lock.json</code>, <code>LICENSE</code>, <code>tests/integrated/</code>, <code>playwright.integrated.config.mjs</code>.</div></li>
+      <li><input type="checkbox"><div><code>package.json</code>: keep <code>name</code>, <code>version</code>, <code>private</code>; scripts exactly <code>build:lab</code>, <code>prestart</code>, <code>start</code>, <code>test:lab</code> as today; <code>devDependencies</code> only <code>"playwright": "1.65.1"</code>; no <code>dependencies</code>. Regenerate the lock with <code>npm install --package-lock-only</code>. <code>.gitignore</code>: drop <code>public/runtime/</code>, <code>next-env.d.ts</code>, <code>/evolve-ui/</code>, <code>/workspace-ui.bundle</code>.</div></li>
+      <li><input type="checkbox"><div>Run <code>git grep -n -i evolve -- ':!lab-factory/docs/specs' ':!lab-factory/docs/plans'</code>. Expected matches only: the archive line in <code>README.md</code>; <code>.agents/skills/software-factory/SKILL.md:45</code> (the verb "evolve"); the 404 assertion for <code>/evolve/b12/</code> in <code>lab-factory/tests/test_hosted_portal.py</code>; the <code>a[href^="/evolve"]</code> assertion in <code>tests/integrated/workspace-surface.spec.mjs</code>.</div></li>
+      <li><input type="checkbox"><div>Commit: <code>Remove EVOLVE from main (kept on archive/evolve)</code>.</div></li>
+      <li><input type="checkbox"><div>From a clean worktree of that commit (<code>git worktree add "$(mktemp -d)/clean" HEAD</code>): <code>npm ci</code>, <code>(cd lab-factory &amp;&amp; uv sync --locked)</code>, then <code>npm start</code> in the background and poll <code>curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/</code> until it prints <code>200</code> (prestart builds first; allow two minutes). Check <code>/evolve/</code> answers <code>404</code>. Stop the server. Run <code>PLAYWRIGHT_PORT=4196 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/opt/pw-browsers/chromium npm run test:lab -- --trace off</code>. Expected: all pass. Remove the worktree; if anything failed, fix it and amend the commit.</div></li>
+    </ol>
+  </div>
+</article>
+
+<!-- ======================= TASK 7 ======================= -->
+<article class="task" data-wave="3" id="task-7">
+  <div class="task-head"><h2>Task 7: Surface check, full verification, pull request</h2><span class="tag owner">orchestrator + agent</span><span class="tag">wave 3</span></div>
+  <div class="task-body">
+    <h3>Files</h3>
+    <ul class="files"><li>Modify: <code>tests/integrated/workspace-surface.spec.mjs</code> (from task 2)</li></ul>
+    <h3>Interfaces</h3>
+    <ul class="iface"><li>Consumes: everything above, merged on <code>claude/zealous-ride-h8lzde</code>.</li></ul>
+    <ol class="steps">
+      <li><input type="checkbox"><div>Add to <code>workspace-surface.spec.mjs</code>:
+        <ul>
+          <li><code>old screens land on work orders</code>: for each of <code>#agents</code>, <code>#memory?lab=demo</code>, <code>#b12</code>, <code>#honey</code>: <code>page.goto("/" + hash)</code>, then <code>expect(page).toHaveURL(/#orders$/)</code> and the heading "Work orders" is visible.</li>
+          <li><code>the old reviewer page opens the workspace</code>: after <code>page.goto("/index.html")</code> the URL path is <code>/</code> and "What are you investigating?" is visible.</li>
+          <li><code>search offers only work orders and the reference library under Lab</code>: open the search palette, and its "Lab" group lists exactly "Work orders" and "Reference library".</li>
+          <li><code>orders open from the list</code>: create a B12 agent order (as in task 2) and a tabular order (as <code>investigations.spec.mjs</code> does through the project's analysis intake); on <code>/#orders</code>, click each in the list; each shows its order detail and a back link to a visible screen.</li>
+          <li><code>workspace buttons still open lab context</code>: open <code>/#instruments</code>, click "Add instrument"; the heading "Lab context" is visible and the sidebar's "Lab operations" item has <code>aria-current="page"</code>.</li>
+          <li><code>the workspace keeps its content security policy</code>: the response for <code>/</code> has a <code>content-security-policy</code> header containing <code>script-src 'self'</code>; visiting <code>/</code>, <code>/#orders</code> and <code>/#references</code> raises no <code>securitypolicyviolation</code> event and no console error (listen before navigating, as the deleted <code>navigation.spec.mjs</code> did; its copy is on <code>archive/evolve</code>).</li>
+          <li><code>the service stays reachable</code>: <code>request.get("/api/session")</code> is OK and <code>request.post("/mcp", { data: {} })</code> answers 401.</li>
+        </ul></div></li>
+      <li><input type="checkbox"><div>Full verification, all expected to pass: <code>cd lab-factory &amp;&amp; uv sync --locked --extra importers &amp;&amp; uv run --locked pytest tests -q</code>; <code>cd reference-ui &amp;&amp; npm run typecheck &amp;&amp; node --test 'app/**/*.test.mjs'</code>; <code>npm run build:lab</code>; <code>PLAYWRIGHT_CHROMIUM_EXECUTABLE=/opt/pw-browsers/chromium npm run test:lab -- --trace off</code>.</div></li>
+      <li><input type="checkbox"><div>Production-mode check: in the background run <code>uv run --locked --project lab-factory python lab-factory/scripts/serve_portal.py --database "$(mktemp -d)/portal.sqlite3" --port 8010</code> (it sets local storage and public review itself); with a short Playwright script using <code>PLAYWRIGHT_CHROMIUM_EXECUTABLE</code>, screenshot <code>/</code>, <code>/#orders</code> and <code>/#references</code> at <code>deviceScaleFactor: 2</code> for the PR, and confirm the tab bar shows two tabs. Stop the server.</div></li>
+      <li><input type="checkbox"><div>Whole-branch review by a fresh reviewer against the spec and this plan; fix what it finds.</div></li>
+      <li><input type="checkbox"><div>Push and open one PR to <code>main</code> (follow any PR template). The body lists the owner's steps: (1) before merge, change main's ruleset to require <code>Workspace typecheck and unit tests</code>, <code>Workspace build and browser tests</code> and <code>backend</code> instead of the three EVOLVE checks; (2) after merge, connect the production Vercel project to Git with Root Directory <code>lab-factory</code>, include outside files, previews off, retire the <code>scientific-software-factory</code> and <code>lab-factory</code> projects; (3) after the first deploy, confirm <code>/</code> shows the workspace and <code>/index.html</code> redirects. Watch CI until both new workflows and the backend are green.</div></li>
+    </ol>
+  </div>
+</article>
+
+<footer>Plan for <code>lab-factory/docs/specs/2026-12-01-workspace-only-main-design.md</code>. Progress is saved in this browser only.</footer>
+</main>
+
+<script>
+(() => {
+  const key = "plan:2026-12-01-workspace-only-main";
+  const saved = JSON.parse(localStorage.getItem(key) || "{}");
+  const boxes = [...document.querySelectorAll("ol.steps input[type=checkbox]")];
+  boxes.forEach((box, i) => {
+    box.id = "step-" + i;
+    box.checked = !!saved[i];
+    box.setAttribute("aria-label", "Done: " + box.nextElementSibling.textContent.trim().slice(0, 80));
+    box.addEventListener("change", () => { saved[i] = box.checked; localStorage.setItem(key, JSON.stringify(saved)); update(); });
+  });
+  function update() {
+    const done = boxes.filter(b => b.checked).length;
+    document.getElementById("bar").style.width = (100 * done / boxes.length) + "%";
+    document.getElementById("count").textContent = done + " / " + boxes.length + " steps";
+    boxes.forEach(b => b.closest("li").classList.toggle("checked", b.checked));
+    document.querySelectorAll("article.task").forEach(task => {
+      const own = [...task.querySelectorAll("ol.steps input")];
+      task.classList.toggle("complete", own.length > 0 && own.every(b => b.checked));
+    });
+    applyFilter();
+  }
+  let filter = "all";
+  function applyFilter() {
+    document.querySelectorAll("article.task").forEach(task => {
+      const show = filter === "all" || (filter === "open" ? !task.classList.contains("complete") : task.dataset.wave === filter);
+      task.classList.toggle("hidden", !show);
+    });
+  }
+  document.querySelectorAll(".filters button").forEach(button => button.addEventListener("click", () => {
+    filter = button.dataset.filter;
+    document.querySelectorAll(".filters button").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+    applyFilter();
+  }));
+  document.querySelectorAll(".task-head").forEach(head => {
+    head.tabIndex = 0;
+    head.setAttribute("role", "button");
+    const toggle = () => head.parentElement.classList.toggle("collapsed");
+    head.addEventListener("click", toggle);
+    head.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+  });
+  document.querySelectorAll("pre").forEach(pre => {
+    const button = document.createElement("button");
+    button.type = "button"; button.className = "copy"; button.textContent = "Copy";
+    button.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(pre.querySelector("code").textContent); button.textContent = "Copied"; }
+      catch { button.textContent = "Select and copy"; }
+      setTimeout(() => (button.textContent = "Copy"), 1500);
+    });
+    pre.append(button);
+  });
+  update();
+})();
+</script>
+</body>
+</html>

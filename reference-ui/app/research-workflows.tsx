@@ -17,6 +17,7 @@ import {
 } from "./research-api";
 import { draftStatus, nextPollDelay } from "./draft-status";
 import "./research-workflows.css";
+import PageHeader, { type Crumb } from "./page-header";
 
 type Workflow = "analysis-apps" | "stage-plots" | "procedures";
 const endpoints = {
@@ -79,14 +80,13 @@ export function Notice({ error }: { error: string }) {
   ) : null;
 }
 
-function Header({ title, refresh }: { title: string; refresh: () => void }) {
+function Header({ title, refresh, crumbs }: { title: string; refresh: () => void; crumbs?: Crumb[] }) {
   return (
-    <div className="ws-pagehead">
-      <h1>{title}</h1>
-      <button className="ws-button" onClick={refresh}>
-        Refresh
-      </button>
-    </div>
+    <PageHeader
+      crumbs={crumbs}
+      title={title}
+      actions={<button className="ws-button" onClick={refresh}>Refresh</button>}
+    />
   );
 }
 
@@ -253,13 +253,13 @@ function AttachToProject({id, refresh}: {id:string; refresh:()=>void}) {
 
 const waitingForAuthor = (app: AnalysisApp) => ["open", "in_progress"].includes(app.status);
 
-export function AppDetail({ id, embedded = false }: { id: string; embedded?: boolean }) {
+export function AppDetail({ id, embedded = false, crumbs }: { id: string; embedded?: boolean; crumbs?: Crumb[] }) {
   const path = (id.startsWith("PLOT-") ? "analysis/drift" : endpoints["analysis-apps"]) + "/" + encodeURIComponent(id);
   const { data, error, refresh } = useRead<AnalysisApp>(path, waitingForAuthor);
   const [answer, setAnswer] = useState("");
   return (
     <>
-      {!embedded && <Header title={data?.objective || "Analysis app"} refresh={refresh} />}
+      {!embedded && <Header crumbs={crumbs} title={data?.objective || "Analysis app"} refresh={refresh} />}
       <Notice error={error} />
       {data ? (
         <>
@@ -359,8 +359,8 @@ const attachedSourceDetails = (src: AttachedSource) => [
 // Only http(s) origins become links; anything else is shown as text.
 const safeOrigin = (origin: string) => /^https?:\/\//i.test(origin);
 
-export function DraftDetail({ id, open, embedded = false, onChange }: {
-  id: string; open: (id: string) => void; embedded?: boolean; onChange?: () => void;
+export function DraftDetail({ id, open, embedded = false, onChange, crumbs }: {
+  id: string; open: (id: string) => void; embedded?: boolean; onChange?: () => void; crumbs?: Crumb[];
 }) {
   const path = endpoints.procedures + "/" + encodeURIComponent(id);
   const { data, error, refresh } = useRead<Procedure>(path, draftPending);
@@ -391,7 +391,7 @@ export function DraftDetail({ id, open, embedded = false, onChange }: {
   const unsourced = data?.state === "in_review" && data.source_tier === 4;
   return (
     <>
-      {!embedded && <Header title={data?.order.objective || "Procedure draft"} refresh={refresh}/>}
+      {!embedded && <Header crumbs={crumbs} title={data?.order.objective || "Procedure draft"} refresh={refresh}/>}
       <Notice error={error} />
       {data ? (
         <>
@@ -588,19 +588,15 @@ export default function ResearchWorkflows({
   go: (route: string) => void;
 }) {
   const open = (next: string) => go(kind + "/" + encodeURIComponent(next));
+  const crumbs = [{ label: titles[kind], onClick: () => go(kind) }];
   return (
     <section className="ws-page research-workflows">
-      {id && (
-        <button className="ws-button" onClick={() => go(kind)}>
-          Back to {titles[kind].toLowerCase()}
-        </button>
-      )}
       {!id ? (
         <Catalog kind={kind} open={open} />
       ) : kind !== "procedures" ? (
-        <AppDetail id={id} />
+        <AppDetail id={id} crumbs={crumbs} />
       ) : (
-        <DraftDetail id={id} open={open} />
+        <DraftDetail id={id} open={open} crumbs={crumbs} />
       )}
     </section>
   );

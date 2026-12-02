@@ -10,7 +10,6 @@ import {
 import {
   AlignLeft,
   ArrowDownRight,
-  ArrowLeft,
   ArrowRight,
   ArrowUp,
   ArrowUpRight,
@@ -51,6 +50,7 @@ import {
   workerSkills,
 } from "./extension-model";
 import { LabOperations, labViews } from "./lab-operations";
+import { labNavigation, visibleLabRoute } from "./lab-routes";
 import ResearchWorkflows, { SourceConnectors, useRead } from "./research-workflows";
 import { apiUrl, researchRequest } from "./research-api";
 import { RecordNote, ProjectSources, useProjectSources, type AnalysisSources, ProjectInvestigations, RegisteredLibrary, type ResearchExperimentSummary, type Question, type Project } from "./project-investigations";
@@ -62,6 +62,7 @@ import {
   type Experiment,
 } from "./simulation";
 import "./workspace.css";
+import PageHeader, { Breadcrumb } from "./page-header";
 
 const baseProjects = ["Coomassie reduction", "B12 quantification"];
 const key = "emory.research.workspace.v1";
@@ -234,6 +235,7 @@ export default function Workspace() {
   const projectInfo = findProject(project);
   const registeredProjectId = projectInfo?.id || (project.startsWith("lab:") ? project.slice(4) : "");
   const currentLab = registered.find(p => p.id === registeredProjectId)?.lab_name;
+  const projectTitle = projectInfo?.title || project.replace(/^lab:/, "");
   const projectExperiments = project
     ? saved.experiments.filter(e => findProject(e.project)?.key === (projectInfo?.key || project))
     : saved.experiments;
@@ -333,6 +335,10 @@ export default function Workspace() {
       if (hash.startsWith("analysis/drift")) {
         const id = hash.split("/")[2];
         const next = id?.startsWith("PLOT-") ? "stage-plots/" + id : "stage-plots";
+        window.history.replaceState(null, "", "#" + next);
+        setRoute(next);
+      } else if (visibleLabRoute(hash) !== hash) {
+        const next = visibleLabRoute(hash);
         window.history.replaceState(null, "", "#" + next);
         setRoute(next);
       } else setRoute(hash);
@@ -629,24 +635,8 @@ export default function Workspace() {
       <FlaskConical/><span className="ws-row-copy"><strong>{i.title}</strong>
         <small>{registered.find(p => p.id === i.project_id)?.title || i.project_id}</small></span><ChevronRight/>
     </button>;
-  const headerName: Record<string, string> = {
-    ...labViews,
-    connectors: "Connectors",
-    skills: "Skills",
-    "analysis-apps": "Analysis apps",
-    "stage-plots": "Stage drift plots",
-    procedures: "Procedures",
-    home: "Overview",
-    experiments: "All experiments",
-    project: "Projects",
-    experiment: "Experiment",
-    instruments: "Instruments",
-    instrument: "Instruments",
-    knowledge: "Lab knowledge",
-    article: "Lab knowledge",
-  };
   const results = [
-    ...Object.entries(labViews).filter(([to]) => to !== "order").map(([to,label]) => ({label, group:"Lab", to})),
+    ...Object.entries(labNavigation).map(([to,label]) => ({label, group:"Lab", to})),
     { label: "Connectors", group: "Workspace", to: "connectors" },
     { label: "Skills", group: "Workspace", to: "skills" },
     ...saved.extensions.customConnectors.map((record) => ({
@@ -829,14 +819,7 @@ export default function Workspace() {
           >
             <Menu />
           </button>
-          {section === "project" || scopedComposer ? (
-            <nav aria-label="Breadcrumb" className="ws-crumbs">
-              <button onClick={() => go(routeFor("project", item))}>{(projectInfo || selected)?.title || "Project"}</button>
-              {(scopedComposer || experimentId) && <><ChevronRight size={14} aria-hidden/>
-                <span>{scopedComposer ? (addingWork ? "Add work" : "New experiment") : "Experiment"}</span></>}
-            </nav>
-          ) : <span>{labView || headerName[section] || "Overview"}</span>}
-          {section === "project" || scopedComposer ? null : labView || ["analysis-apps", "stage-plots", "procedures", "home", "project", "experiments", "instruments", "knowledge"].includes(section) ? <span>Lab Factory</span> : <button className="ws-mode" onClick={() => show("mode")}>
+          {labView || ["analysis-apps", "stage-plots", "procedures", "home", "project", "experiments", "instruments", "knowledge"].includes(section) ? <span className="ws-source">Lab Factory</span> : <button className="ws-mode" onClick={() => show("mode")}>
             <i />
             Simulation mode
           </button>}
@@ -854,9 +837,11 @@ export default function Workspace() {
           />
         ) : section === "home" ? (
           <div className="ws-home">
-            {addingWork && <button className="ws-back" onClick={() => go(routeFor("project", item) + "/" + experimentId)}>
-              <ArrowLeft size={15}/> {currentExperiment?.title || "Back to experiment"}
-            </button>}
+            {scopedComposer && <Breadcrumb crumbs={[
+              { label: selected?.title || "Project", onClick: () => go(routeFor("project", item)) },
+              ...(addingWork ? [{ label: currentExperiment?.title || "Experiment", onClick: () => go(routeFor("project", item) + "/" + experimentId) }] : []),
+              { label: addingWork ? "Add work" : "New experiment" },
+            ]} />}
             <h1>{addingWork ? "What would you like to do next?" : "What are you investigating?"}</h1>
             <div
               className={"ws-composer " + (composerError ? "has-error" : "")}
@@ -981,21 +966,17 @@ export default function Workspace() {
           />
         ) : section === "experiments" || section === "project" ? (
           <div className="ws-page">
-            {!(registeredProjectId && experimentId) && <div className="ws-pagehead">
-              <div>
-                <div className="ws-eyebrow">
-                  {project ? "Project" : "Workspace"}{currentLab && currentLab !== projectInfo?.title && " · " + currentLab}
-                </div>
-                <h1>{project ? projectInfo?.title || project.replace(/^lab:/, "") : "All experiments"}</h1>
-              </div>
-              <button
+            {!(registeredProjectId && experimentId) && <PageHeader
+              title={project ? projectTitle : "All experiments"}
+              meta={currentLab && currentLab !== projectInfo?.title ? currentLab : undefined}
+              actions={<button
                 className="ws-button primary"
                 onClick={() => compose(project)}
               >
                 <Plus size={17} />
                 New experiment
-              </button>
-            </div>}
+              </button>}
+            />}
             {project && !registeredProjectId && directory.data && <div className="research-workflows project-investigations">
               <RecordNote section="hypothesis" value="" save={async ({hypothesis}) => {
                 const record = await researchRequest<Project>("research-projects", {title:project, hypothesis});
@@ -1005,7 +986,7 @@ export default function Workspace() {
               <div className="ws-sectionhead"><h2>Experiments</h2></div>
             </div>}
             {project && registeredProjectId && <ProjectInvestigations
-              key={project} projectId={registeredProjectId} active={experimentId}
+              key={project} projectId={registeredProjectId} projectTitle={projectTitle} active={experimentId}
               simulatedExperiments={projectExperiments.length ? projectExperiments.map(row) : undefined}
               onChange={directory.refresh}
               onAddWork={id => compose(project, id)}
@@ -1079,20 +1060,17 @@ export default function Workspace() {
           </div>
         ) : section === "instruments" ? (
           <div className="ws-page">
-            <div className="ws-eyebrow">Workspace</div>
-            <div className="ws-pagehead">
-              <h1>Instruments</h1>
-              <button
+            <PageHeader
+              title="Instruments"
+              description="Browse equipment in this research workspace."
+              actions={<button
                 className="ws-button primary"
                 onClick={() => go("context")}
               >
                 <Plus size={16} />
                 Add instrument
-              </button>
-            </div>
-            <p className="ws-lede">
-              Browse equipment in this research workspace.
-            </p>
+              </button>}
+            />
             <div className="ws-toolbar">
               <label className="ws-inputgroup">
                 <Search size={17} />
@@ -1142,27 +1120,19 @@ export default function Workspace() {
           </div>
         ) : section === "instrument" && instrument ? (
           <div className="ws-page">
-            <button className="ws-back" onClick={() => go("instruments")}>
-              <ArrowLeft size={15} />
-              Instruments
-            </button>
-            <div className="ws-pagehead">
-              <div>
-                <div className="ws-eyebrow">Instrument profile</div>
-                <h1>{instrument.name}</h1>
-              </div>
-              {instrument.id === demoInstrument.id && (
+            <PageHeader
+              crumbs={[{ label: "Instruments", onClick: () => go("instruments") }]}
+              title={instrument.name}
+              description={instrument.id === demoInstrument.id
+                ? "Simulated absorbance measurements for time courses and concentration analysis."
+                : "Workspace inventory record. Experiment simulation is available for the demo UV–Vis spectrometer."}
+              actions={instrument.id === demoInstrument.id && (
                 <button className="ws-button primary" onClick={() => compose()}>
                   <Plus size={16} />
                   New experiment
                 </button>
               )}
-            </div>
-            <p className="ws-lede">
-              {instrument.id === demoInstrument.id
-                ? "Simulated absorbance measurements for time courses and concentration analysis."
-                : "Workspace inventory record. Experiment simulation is available for the demo UV–Vis spectrometer."}
-            </p>
+            />
             <dl className="ws-definitions">
               <div>
                 <dt>Instrument status</dt>
@@ -1211,20 +1181,17 @@ export default function Workspace() {
           </div>
         ) : section === "knowledge" ? (
           <div className="ws-page">
-            <div className="ws-eyebrow">Workspace</div>
-            <div className="ws-pagehead">
-              <h1>Lab knowledge</h1>
-              <button
+            <PageHeader
+              title="Lab knowledge"
+              description="Method notes and interpretation guides for your workspace."
+              actions={<button
                 className="ws-button primary"
                 onClick={() => go("context")}
               >
                 <Plus size={16} />
                 Add knowledge
-              </button>
-            </div>
-            <p className="ws-lede">
-              Method notes and interpretation guides for your workspace.
-            </p>
+              </button>}
+            />
             <div className="ws-toolbar">
               <label className="ws-inputgroup">
                 <Search size={17} />
@@ -1263,15 +1230,12 @@ export default function Workspace() {
           </div>
         ) : section === "article" && article ? (
           <article className="ws-page ws-article">
-            <button className="ws-back" onClick={() => go("knowledge")}>
-              <ArrowLeft size={15} />
-              Lab knowledge
-            </button>
-            <div className="ws-eyebrow">{article.category}</div>
-            <h1>{article.title}</h1>
-            {article.description && (
-              <p className="ws-lede">{article.description}</p>
-            )}
+            <PageHeader
+              crumbs={[{ label: "Lab knowledge", onClick: () => go("knowledge") }]}
+              title={article.title}
+              meta={article.category}
+              description={article.description || undefined}
+            />
             <div className="ws-articlemeta">
               <FileText size={15} />
               {sampleArticles.includes(article)

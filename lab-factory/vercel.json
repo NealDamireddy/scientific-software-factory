@@ -10,6 +10,9 @@
       "maxDuration": 60
     }
   },
+  "redirects": [
+    {"source": "/index.html", "destination": "/", "permanent": false}
+  ],
   "rewrites": [
     {"source": "/", "destination": "/research/index.html"},
     {"source": "/examples/measurement-record.csv", "destination": "/research/examples/measurement-record.csv"},
@@ -21,13 +24,8 @@
     {"source": "/(.*)", "headers": [
       {"key": "Referrer-Policy", "value": "no-referrer"},
       {"key": "X-Content-Type-Options", "value": "nosniff"},
-      {"key": "X-Frame-Options", "value": "DENY"}
-    ]},
-    {"source": "/((?!evolve/replay\\.mjs$).*)", "headers": [
+      {"key": "X-Frame-Options", "value": "DENY"},
       {"key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}
-    ]},
-    {"source": "/evolve/replay.mjs", "headers": [
-      {"key": "Content-Security-Policy", "value": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"}
     ]}
   ]
 }

@@ -1,4 +1,4 @@
-"""Local Codex CLI launcher shared by Lab Factory and the EVOLVE workbench."""
+"""Local Codex CLI launcher for Lab Factory."""
 
 from collections.abc import Callable
 from dataclasses import dataclass

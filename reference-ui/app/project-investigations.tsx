@@ -5,6 +5,7 @@ import { BookOpen, ChartColumn, ChevronRight, ClipboardList, FileSpreadsheet, Fi
 import type { Procedure } from "./research-api";
 import { apiUrl, researchRequest } from "./research-api";
 import { AppDetail, DraftDetail, Notice, useRead } from "./research-workflows";
+import PageHeader from "./page-header";
 import { formatBytes, replacesShared, scopeLabel, shareable, type LibraryEntry } from "./library-model";
 
 export type Project = { id: string; title: string; lab_id?: string; lab_name?: string; hypothesis?: string };
@@ -212,6 +213,7 @@ export function RecordNote({section, value, save}: {section: "finding" | "hypoth
 type RecordProps = {
   projectId: string; active?: string; open: (id: string) => void; compose: (objective: string) => void;
   simulatedExperiments?: ReactNode; onAddWork: (experimentId: string) => void; onChange: () => void;
+  projectTitle: string;
 };
 
 function AttachFromProject({items, save}: {items: Resource[]; save: SaveMetadata}) {
@@ -271,8 +273,8 @@ function LabLibrary({labId}: {labId: string}) {
   </section>;
 }
 
-function ExperimentRecord({experiment, inventory, open, onAddWork, save, refresh}: {
-  experiment: Experiment; inventory: Inventory; open: RecordProps["open"]; onAddWork: RecordProps["onAddWork"]; save: SaveMetadata;
+function ExperimentRecord({experiment, projectTitle, inventory, open, onAddWork, save, refresh}: {
+  experiment: Experiment; projectTitle: string; inventory: Inventory; open: RecordProps["open"]; onAddWork: RecordProps["onAddWork"]; save: SaveMetadata;
   refresh: () => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -283,13 +285,14 @@ function ExperimentRecord({experiment, inventory, open, onAddWork, save, refresh
   // The project listing carries current records only; the agent briefing lives on the request that created the work.
   const created = new Map(experiment.requests.flatMap(r => r.resources).filter(r => r.briefing || r.library).map(r => [r.id, {briefing: r.briefing, library: r.library}]));
   return <>
-    <header className="ws-pagehead project-experiment-head">
-      <div><div className="ws-eyebrow">Experiment</div><h1>{experiment.title}</h1></div>
-      <div className="project-editor-actions">
+    <PageHeader
+      crumbs={[{label: projectTitle, onClick: () => open("")}]}
+      title={experiment.title}
+      actions={<>
         {!editing && <button className="ws-button" onClick={() => setEditing(true)}><Pencil size={16} aria-hidden/>Edit experiment</button>}
         <button className="ws-button primary" onClick={() => onAddWork(experiment.id)}><Plus size={16} aria-hidden/>Add work</button>
-      </div>
-    </header>
+      </>}
+    />
     {editing ? <RecordEditor section="experiment" initial={{title:experiment.title, question:experiment.question}} save={save} cancel={() => setEditing(false)}/>
       : <div className="project-question"><h2>Research question</h2><p>{experiment.question}</p></div>}
     <RecordNote section="finding" value={experiment.finding} save={save}/>
@@ -316,7 +319,7 @@ function ExperimentRecord({experiment, inventory, open, onAddWork, save, refresh
 const inventoryPending = (inventory: Inventory) => inventory.experiments.some(e =>
   e.resources.some(r => ["finding_sources", "drafting", "open", "in_progress"].includes(r.status || "")));
 
-export function ProjectInvestigations({ projectId, active, open, compose, onAddWork, onChange, simulatedExperiments }: RecordProps) {
+export function ProjectInvestigations({ projectId, projectTitle, active, open, compose, onAddWork, onChange, simulatedExperiments }: RecordProps) {
   const {data, error, refresh} = useRead<Inventory>("research-projects?project=" + encodeURIComponent(projectId), inventoryPending);
   async function save(fields: Record<string,string>) {
     const endpoint = active ? "research-experiments/" + encodeURIComponent(active) : "research-projects";
@@ -326,10 +329,14 @@ export function ProjectInvestigations({ projectId, active, open, compose, onAddW
   }
   const experiment = data?.experiments.find(e => e.id === active);
   return <section className="research-workflows project-investigations">
+    {active && !experiment && <PageHeader
+      crumbs={[{label: projectTitle, onClick: () => open("")}]}
+      title={data || error ? "Experiment unavailable" : "Loading experiment…"}
+    />}
     <Notice error={error}/>
     {!data && !error && <p role="status">Loading project records…</p>}
     {data && (active ? (experiment ?
-      <ExperimentRecord key={experiment.id} experiment={experiment} inventory={data} open={open} onAddWork={onAddWork} save={save} refresh={refresh}/> :
+      <ExperimentRecord key={experiment.id} experiment={experiment} projectTitle={projectTitle} inventory={data} open={open} onAddWork={onAddWork} save={save} refresh={refresh}/> :
       <p>That experiment is unavailable in this project.</p>) : <>
       <RecordNote section="hypothesis" value={data.hypothesis} save={save}/>
       <section className="project-record-section">

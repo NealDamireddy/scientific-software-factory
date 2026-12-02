@@ -2,9 +2,6 @@ name: Lab Factory backend
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'lab-factory/**'
-      - '.github/workflows/lab-factory-backend.yml'
   push:
     branches: [main]
     paths:
