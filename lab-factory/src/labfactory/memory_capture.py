@@ -151,6 +151,8 @@ def _record_basis(store: Store, node: str, lab_id: str, resource_id: str, submis
 def on_release(store: Store, order: WorkOrder, submission: int, as_of: str | None = None) -> None:
     node, lab_id, _, instruments = _order_instruments(store, order)
     _record_basis(store, node, lab_id, order.id, submission, instruments, as_of)
+    if order.kind != "procedure":
+        return  # only procedures are drafted from sources or signed off step by step
     # Derived from the stored sign-offs, so a backfill records the same provenance.
     signed = store.connection.execute("SELECT 1 FROM step_signoffs WHERE work_order_id=? AND submission=? LIMIT 1",
                                       (order.id, submission)).fetchone()

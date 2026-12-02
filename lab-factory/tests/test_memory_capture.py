@@ -186,6 +186,17 @@ def test_b12_run_links_seeded_calibration_and_outcome(store):
     assert seeded["body"]["slope_au_per_mg_l"] == 0.0064
 
 
+def test_only_procedure_releases_record_source_provenance(orders, store):
+    from labfactory import b12_service
+    from test_b12_service import submitted
+
+    app = b12_service.create_order(store, "Sam")["id"]
+    WorkOrders(store).approve(app, "Casey", submitted(store, app).number)
+    plan = _in_review(orders)
+    orders.approve(plan, "pi", 1)
+    assert store.connection.execute("SELECT COUNT(*) FROM memory_release_provenance").fetchone()[0] == 0
+
+
 def test_run_capture_does_not_change_receipt(store):
     from labfactory import b12_service
     from test_b12_service import submitted
