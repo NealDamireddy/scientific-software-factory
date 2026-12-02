@@ -265,6 +265,15 @@ function actionText(action) {
   return (instrument && command ? "On " + instrument + ": " + command : instrument || command) + (settings ? " (" + settings + ")" : "");
 }
 
+// The same wording as render_step, so a reviewer signing off sees the quantities the draft guessed.
+function amountsText(amounts) {
+  const parts = (Array.isArray(amounts) ? amounts : [])
+    .map(item => [item?.what, item?.value, item?.unit]
+      .filter(value => value !== undefined && value !== null && value !== "").map(String).join(" "))
+    .filter(Boolean);
+  return parts.length ? "Amounts, not checked against instrument limits: " + parts.join(", ") : "";
+}
+
 // Unsourced steps keep their original 1-based step number.
 function unsourcedSteps(artifact) {
   const steps = (Array.isArray(artifact?.steps) ? artifact.steps : [])
@@ -289,6 +298,8 @@ function showSignoffs(steps) {
     item.append(head, element("p", String(step?.text ?? ""), "signoff-text"));
     const detail = actionText(step?.action);
     if (detail) item.append(element("p", detail, "signoff-action mono"));
+    const amounts = amountsText(step?.amounts);
+    if (amounts) item.append(element("p", amounts, "signoff-amounts"));
     const check = element("label", undefined, "signoff-check");
     const box = element("input");
     box.type = "checkbox";
