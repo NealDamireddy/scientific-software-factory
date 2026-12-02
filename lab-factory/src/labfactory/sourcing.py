@@ -31,6 +31,7 @@ WEB = "web"
 UNKNOWN_PICK = "Pick only candidates returned by search_method_sources."
 NOT_HELD = "This draft is no longer held by this worker."
 UNREACHABLE = "No source database could be reached."
+DOWNLOAD_UNAVAILABLE = "None of the picked sources could be downloaded right now."
 
 
 def _log(message: str) -> None:
@@ -216,21 +217,30 @@ def _download(pick, connectors, client_factory, resolve) -> SourceText:
     return source
 
 
-def _download_all(picks, client_factory, resolve) -> list[SourceText]:
+def _unavailable(exc: Exception) -> bool:
+    """A failure that may clear on a later attempt: a timeout, a dropped connection or an overloaded source."""
+    if isinstance(exc, (fetch.FetchUnavailable, httpx.TransportError)):
+        return True
+    return isinstance(exc, httpx.HTTPStatusError) and fetch.unavailable_status(exc.response.status_code)
+
+
+def _download_all(picks, client_factory, resolve) -> tuple[list[SourceText], bool]:
+    """The downloaded sources, and whether any pick failed in a way that may clear on a later attempt."""
     if not picks:
-        return []
+        return [], False
     connectors = {module.NAME: module for module in method_sources.enabled()}
 
     def attempt(pick):
         try:
-            return _download(pick, connectors, client_factory, resolve)
+            return _download(pick, connectors, client_factory, resolve), False
         except Exception as exc:
             # A failed download attaches fewer sources; it is not an error.
-            _log(f"skipped {pick['connector']} candidate {pick['candidate_id']}: {type(exc).__name__}")
-            return None
+            _log(f"skipped {pick['connector']} candidate {pick['candidate_id']}: {_failure(exc)}")
+            return None, _unavailable(exc)
     with ThreadPoolExecutor(max_workers=MAX_PICKS) as pool:
-        sources = [s for s in pool.map(attempt, picks) if s is not None]
-    return _first(sources, lambda s: s.url)
+        results = list(pool.map(attempt, picks))
+    sources = [s for s, _ in results if s is not None]
+    return _first(sources, lambda s: s.url), any(unavailable for _, unavailable in results)
 
 
 def submit(run_store, worker: str, order_id: str, token: str, tier: int, picks: list[str], *,
@@ -261,7 +271,11 @@ def submit(run_store, worker: str, order_id: str, token: str, tier: int, picks: 
     if "picks" not in checked:
         return checked
 
-    sources = _download_all(checked["picks"], client_factory, resolve)
+    sources, unavailable = _download_all(checked["picks"], client_factory, resolve)
+    if not sources and unavailable:
+        # Recording nothing attached would move the order on, possibly to an unsourced draft for good. Fail
+        # this attempt instead: the worker reports it and the job is searched again within its attempt limit.
+        return {"error": DOWNLOAD_UNAVAILABLE}
 
     def record(store):
         if (recorded := _recorded(store, order_id, token, tier)) is not None:

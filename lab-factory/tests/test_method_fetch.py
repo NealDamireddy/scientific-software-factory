@@ -364,3 +364,52 @@ def test_extract_title_pdf_info_title():
     buf = io.BytesIO()
     w.write(buf)
     assert f.extract_title("application/pdf", buf.getvalue()) == "UV Determination of Caffeine"
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+def test_overloaded_source_is_unavailable_not_refused(status):
+    with pytest.raises(f.FetchUnavailable, match=f"HTTP {status}"):
+        f.fetch_url(client(lambda request: httpx.Response(status)), "https://good.example/", resolve=resolver({}))
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 410])
+def test_missing_or_blocked_source_is_refused_for_good(status):
+    with pytest.raises(f.FetchRefused) as refused:
+        f.fetch_url(client(lambda request: httpx.Response(status)), "https://good.example/", resolve=resolver({}))
+    assert not isinstance(refused.value, f.FetchUnavailable)
+
+
+def test_transport_error_is_unavailable():
+    def handler(request):
+        raise httpx.ConnectTimeout("slow", request=request)
+
+    with pytest.raises(f.FetchUnavailable, match="ConnectTimeout"):
+        f.fetch_url(client(handler), "https://good.example/", resolve=resolver({}))
+
+
+def test_deadline_is_unavailable(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(f.time, "monotonic", lambda: now[0])
+
+    def handler(request):
+        now[0] += 11.0
+        return httpx.Response(302, headers={"location": "/next"})
+
+    with pytest.raises(f.FetchUnavailable, match="timed out"):
+        f.fetch_url(client(handler), "https://good.example/", resolve=resolver({}))
+
+
+def test_guard_refusal_is_not_unavailable():
+    with pytest.raises(f.FetchRefused) as refused:
+        f.fetch_url(client(lambda request: ok()), "https://x.example/", resolve=resolver({"x.example": "10.0.0.5"}))
+    assert not isinstance(refused.value, f.FetchUnavailable)
+
+
+def test_undecodable_body_is_refused_for_good():
+    def handler(request):
+        return httpx.Response(200, headers={"content-type": "text/plain", "content-encoding": "gzip"},
+                              content=b"not gzip")
+
+    with pytest.raises(f.FetchRefused, match="DecodingError") as refused:
+        f.fetch_url(client(handler), "https://good.example/", resolve=resolver({}))
+    assert not isinstance(refused.value, f.FetchUnavailable)

@@ -33,6 +33,14 @@ class FetchRefused(Exception):
     """The URL, response or document was refused by the fetch guard."""
 
 
+class FetchUnavailable(FetchRefused):
+    """The source could not be reached in time or was overloaded; trying again later may work."""
+
+
+def unavailable_status(status: int) -> bool:
+    return status == 429 or status >= 500
+
+
 @dataclass(frozen=True)
 class Fetched:
     url: str
@@ -105,7 +113,7 @@ def fetch_url(client: httpx.Client, url: str, *, resolve=socket.getaddrinfo) -> 
     deadline = time.monotonic() + TIMEOUT_SECONDS
     for hop in range(MAX_REDIRECTS + 1):
         if time.monotonic() > deadline:
-            raise FetchRefused("Fetch timed out.")
+            raise FetchUnavailable("Fetch timed out.")
         pinned_ip = check_url(current, resolve)[0]
         parsed, host = _split(current)
         # Connect to the address we checked (no second lookup); keep Host and TLS SNI/cert on the real name.
@@ -130,7 +138,8 @@ def fetch_url(client: httpx.Client, url: str, *, resolve=socket.getaddrinfo) -> 
                     current = urljoin(current, location)
                     continue
                 if response.status_code != 200:
-                    raise FetchRefused(f"Source returned HTTP {response.status_code}.")
+                    refused = FetchUnavailable if unavailable_status(response.status_code) else FetchRefused
+                    raise refused(f"Source returned HTTP {response.status_code}.")
                 content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
                 if content_type not in ALLOWED_CONTENT_TYPES:
                     raise FetchRefused(f"Content type {content_type or 'unknown'} is not allowed.")
@@ -141,10 +150,12 @@ def fetch_url(client: httpx.Client, url: str, *, resolve=socket.getaddrinfo) -> 
                 for chunk in response.iter_bytes():
                     body.extend(chunk)
                     if time.monotonic() > deadline:
-                        raise FetchRefused("Fetch timed out.")
+                        raise FetchUnavailable("Fetch timed out.")
                     if len(body) > MAX_BODY_BYTES:
                         raise FetchRefused("Source is larger than 5 MB.")
                 return Fetched(url=current, content_type=content_type, body=bytes(body))
+        except httpx.TransportError as exc:
+            raise FetchUnavailable(f"Fetch failed: {exc.__class__.__name__}.") from exc
         except httpx.HTTPError as exc:
             raise FetchRefused(f"Fetch failed: {exc.__class__.__name__}.") from exc
     raise FetchRefused("Too many redirects.")  # pragma: no cover

@@ -167,7 +167,7 @@ procedure_source_candidates                     -- server-side cache, one row pe
     </ol>
   </li>
   <li><b>Advance: the server decides the tier.</b> If sources attached, the server sets <code>source_tier</code> to 2 or 3. It sets <code>source_tier=4</code> itself, and only when it has recorded a tier-2 search and a tier-3 attempt (or tier 3 is turned off) on this job with nothing attached. The worker never sends a tier number that turns checks off. The server then sets <code>stage='authoring'</code>, resets <code>attempts</code> to 0 and releases the lease. The next claim runs authoring as today, or in unsourced mode when <code>source_tier=4</code>.</li>
-  <li><b>Failures.</b> One failed download inside <code>submit_procedure_sources</code> doesn't count as an attempt; it just attaches fewer sources. A failed sourcing <em>call</em> (model error, timeout, lost lease) counts against the same 3-attempt limit and retry delay as authoring.</li>
+  <li><b>Failures.</b> One failed download inside <code>submit_procedure_sources</code> doesn't count as an attempt; it just attaches fewer sources. If no pick downloads and at least one failed in a way that may clear (a timeout, a dropped connection, HTTP 429 or 5xx), the call fails instead, so a passing outage can't move the order on to a lower tier or to an unsourced draft. A failed sourcing <em>call</em> (model error, timeout, lost lease) counts against the same 3-attempt limit and retry delay as authoring.</li>
 </ol>
 <h3>States the researcher sees</h3>
 <div class="wrap"><table>

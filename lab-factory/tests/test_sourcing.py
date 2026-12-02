@@ -33,7 +33,8 @@ class FakeDB:
         self.hits = {"filter transmittance": [_candidate("A1"), _candidate("A2")]}
         self.texts = {"A1": ("https://fakedb.example/A1", "Read each filter at 520 nm."),
                       "A2": ("https://fakedb.example/A2", "Blank the photometer first.")}
-        self.broken = set()
+        self.broken = set()  # unreachable: a transport error, which may clear on retry
+        self.gone = set()  # the database answers 404: retrying will not help
         self.fetched = []
         self.on_fetch = None
 
@@ -46,6 +47,9 @@ class FakeDB:
             self.on_fetch()
         if candidate_id in self.broken:
             raise httpx.ConnectError("unreachable")
+        if candidate_id in self.gone:
+            request = httpx.Request("GET", f"https://fakedb.example/{candidate_id}")
+            httpx.Response(404, request=request).raise_for_status()
         url, text = self.texts[candidate_id]
         return SourceText(connector=self.NAME, title=f"Method {candidate_id}", url=url, licence="CC BY",
                           kind=self.KIND, text=text, retrieved_at="2026-12-01T00:00:00Z")
@@ -166,12 +170,66 @@ def test_submit_attaches_and_moves_to_authoring(job):
 
 def test_failed_download_is_skipped_not_fatal(job, db):
     _search(job, queries=["filter transmittance"])
-    db.broken = {"A1", "A2"}
+    db.gone = {"A1", "A2"}
     assert _submit(job, 2, ["A1", "A2"]) == {"attached": 0, "stage": "sourcing", "source_tier": None}
     assert _pins(job["work_order_id"]) == []
-    db.broken = {"A1"}
+    db.gone = {"A1"}
     assert _submit(job, 2, ["A1", "A2"]) == {"attached": 1, "stage": "authoring", "source_tier": 2}
     assert [p["title"] for p in _pins(job["work_order_id"])] == ["Method A2"]
+
+
+def test_unreachable_downloads_fail_the_attempt_instead_of_moving_on(job, db, no_spacing):
+    order_id = job["work_order_id"]
+    _search(job, queries=["filter transmittance"])
+    db.broken = {"A1"}
+    db.gone = {"A2"}  # one pick gone for good does not hide that the other may come back
+    assert _submit(job, 2, ["A1", "A2"]) == {"error": sourcing.DOWNLOAD_UNAVAILABLE}
+    assert _pins(order_id) == []
+    row = _job_row(order_id)
+    assert row["stage"] == "sourcing" and row["source_tier"] is None and row["token"] == job["token"]
+    # The worker reports the failure; the next claim searches again from the databases.
+    run_store(lambda s: source_drafter.fail(s, order_id, job["token"], sourcing.DOWNLOAD_UNAVAILABLE, "W"),
+              write=True)
+    again = run_store(lambda s: source_drafter.claim(s, worker="W"), write=True)
+    assert again["work_order_id"] == order_id and again["stage"] == "sourcing"
+    db.broken = set()
+    _search(again, queries=["filter transmittance"])
+    assert _submit(again, 2, ["A1"]) == {"attached": 1, "stage": "authoring", "source_tier": 2}
+
+
+def test_unreachable_web_pages_do_not_make_the_draft_unsourced(job):
+    def busy_client():
+        return httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(503)),
+                            follow_redirects=False)
+    _search(job, queries=["nothing here"])
+    _submit(job, 2, [])
+    found = _search(job, tier=3, urls=[WEB_URL])
+    picks = [found["candidates"][0]["candidate_id"]]
+    assert _submit(job, 3, picks, client_factory=busy_client) == {"error": sourcing.DOWNLOAD_UNAVAILABLE}
+    row = _job_row(job["work_order_id"])
+    assert row["stage"] == "sourcing" and row["source_tier"] is None
+
+
+def test_blocked_web_pages_still_fall_through_to_unsourced(job):
+    def blocked_client():
+        return httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(403)),
+                            follow_redirects=False)
+    _search(job, queries=["nothing here"])
+    _submit(job, 2, [])
+    found = _search(job, tier=3, urls=[WEB_URL])
+    picks = [found["candidates"][0]["candidate_id"]]
+    assert _submit(job, 3, picks, client_factory=blocked_client) == {
+        "attached": 0, "stage": "authoring", "source_tier": 4}
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_overloaded_database_fails_the_attempt(job, db, monkeypatch, status):
+    def fetch(client, candidate_id):
+        request = httpx.Request("GET", f"https://fakedb.example/{candidate_id}")
+        httpx.Response(status, request=request).raise_for_status()
+    monkeypatch.setattr(db, "fetch", fetch)
+    _search(job, queries=["filter transmittance"])
+    assert _submit(job, 2, ["A1"]) == {"error": sourcing.DOWNLOAD_UNAVAILABLE}
 
 
 def test_duplicate_picks_attach_once(job, db):
