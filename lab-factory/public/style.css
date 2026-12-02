@@ -263,4 +263,5 @@ dialog::backdrop {background:#0e241a82}
 .status.unsourced {background:#fff4d8;border-color:#e8d8ad;color:#805a0b}
 .signoff-check {margin:0}
 .signoff-check input {width:auto;min-height:0;padding:0;margin:0;flex:none;accent-color:#235d3d}
-dialog.wide {width:min(640px,calc(100vw - 32px))}
+dialog.signoff-dialog {width:min(640px,calc(100vw - 32px))}
+dialog.signoff-dialog:not([open]) {display:none}

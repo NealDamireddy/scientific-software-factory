@@ -248,16 +248,21 @@ function configureDecision(kind, order, number, digest) {
   byId("decision-submit").disabled = false;
   byId("signoff-steps").replaceChildren();
   byId("signoff-steps").hidden = true;
-  byId("decision-dialog").classList.remove("wide");
+  byId("decision-dialog").classList.remove("signoff-dialog");
 }
 
 function actionText(action) {
-  if (typeof action === "string") return action;
-  if (!action || typeof action !== "object" || Array.isArray(action)) return "";
+  if (action === undefined || action === null || action === "") return "";
+  if (typeof action !== "object") return String(action);
+  if (Array.isArray(action)) return JSON.stringify(action);
+  const part = value => value === undefined || value === null || value === "" ? ""
+    : typeof value === "object" ? JSON.stringify(value) : String(value);
   const settings = Array.isArray(action.settings)
-    ? action.settings.map(item => [item?.parameter, item?.value, item?.unit].filter(part => part !== undefined && part !== null && part !== "").join(" ")).join(", ")
+    ? action.settings.map(item => [item?.parameter, item?.value, item?.unit].map(part).filter(Boolean).join(" ")).filter(Boolean).join(", ")
     : "";
-  return "On " + (action.instrument_id ?? "") + ": " + (action.command ?? "") + (settings ? " (" + settings + ")" : "");
+  const command = part(action.command), instrument = part(action.instrument_id);
+  if (!command && !instrument) return settings;
+  return (instrument && command ? "On " + instrument + ": " + command : instrument || command) + (settings ? " (" + settings + ")" : "");
 }
 
 // Unsourced steps keep their original 1-based step number.
@@ -299,7 +304,7 @@ function showSignoffs(steps) {
     rows.push({box, note, number});
   });
   list.hidden = false;
-  byId("decision-dialog").classList.add("wide");
+  byId("decision-dialog").classList.add("signoff-dialog");
   decision.signoffRows = rows;
   refresh();
 }
