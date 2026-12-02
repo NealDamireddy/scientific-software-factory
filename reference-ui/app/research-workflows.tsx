@@ -389,7 +389,7 @@ export function DraftDetail({ id, open, embedded = false, onChange }: {
             <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}{data.drafted_by && data.submission ? ` · drafted by ${data.drafted_by}` : ""}</p>
           </details> : <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}{data.drafted_by && data.submission ? ` · drafted by ${data.drafted_by}` : ""}</p>}
           {status?.text && <p role="status" className="draft-status">{status.text}</p>}
-          {status?.canRetry && <button className="ws-button" disabled={retrying} onClick={retry}>{retrying ? "Retrying…" : "Try drafting again"}</button>}
+          {status?.canRetry && <button className="ws-button" disabled={retrying} onClick={retry}>{retrying ? "Retrying…" : data.state === "finding_sources" ? "Try finding sources again" : "Try drafting again"}</button>}
           <Notice error={retryError} />
           {embedded && data.state === "needs_input" && <p>This procedure needs input before the worker can finish the draft.</p>}
           {data.previous_order && (

@@ -93,8 +93,14 @@ test("finding_sources with a worker looks for methods", () => {
   assert.deepEqual(draftStatus("finding_sources", { state: "running", attempts: 1, error: null }, undefined), looking);
 });
 
-test("finding_sources keeps the failed and attempt wording", () => {
-  assert.equal(draftStatus("finding_sources", { state: "failed", attempts: 3, error: "boom" }, true).canRetry, true);
+test("failed source finding says so and offers a retry", () => {
+  assert.deepEqual(draftStatus("finding_sources", { state: "failed", attempts: 3, error: "boom" }, true),
+    { text: "Finding sources failed after 3 attempts: boom", polling: false, canRetry: true });
+  assert.deepEqual(draftStatus("finding_sources", { state: "failed", attempts: 3, error: null }, false),
+    { text: "Finding sources failed after 3 attempts: no details were recorded", polling: false, canRetry: true });
+});
+
+test("finding_sources keeps the attempt wording", () => {
   assert.equal(draftStatus("finding_sources", { state: "queued", attempts: 1, error: "x", retry_in: 5 }, true).text
     .startsWith("Attempt 1 of 3 failed: x"), true);
 });

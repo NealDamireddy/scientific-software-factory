@@ -18,7 +18,7 @@ export function draftStatus(
   if (state !== "drafting" && !finding) return { text: "", polling: false, canRetry: false };
   if (author?.state === "failed") {
     return {
-      text: "Drafting failed after 3 attempts: " + (author.error || "no details were recorded"),
+      text: (finding ? "Finding sources" : "Drafting") + " failed after 3 attempts: " + (author.error || "no details were recorded"),
       polling: false,
       canRetry: true,
     };
