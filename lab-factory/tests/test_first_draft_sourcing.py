@@ -69,7 +69,8 @@ def test_detail_lists_attached_sources_after_submit(store, local, question_only)
     result = first_draft.detail(store, order_id)
     assert result["state"] == "drafting" and result["source_tier"] == 2
     assert result["attached_sources"] == [{"title": "Filter method", "origin": "https://fakedb.example/A1",
-                                           "connector": "fakedb", "licence": "CC BY"}]
+                                           "connector": "fakedb", "licence": "CC BY",
+                                           "retrieved_at": "2026-12-01T00:00:00Z"}]
 
 
 @pytest.mark.sourcing

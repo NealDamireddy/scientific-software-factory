@@ -44,11 +44,11 @@ def _state(status, submitted, question, successor, stage=None):
 def _attached_sources(store, order_id):
     """Fetched sources pinned to the order, in pin order; sources the researcher added have no provenance."""
     rows = store.connection.execute(
-        "SELECT e.title, e.origin, p.connector, p.licence FROM work_order_library w "
+        "SELECT e.title, e.origin, p.connector, p.licence, p.retrieved_at FROM work_order_library w "
         "JOIN library_entries e ON e.id = w.entry_id JOIN library_provenance p ON p.entry_id = e.id "
         "WHERE w.work_order_id = ? ORDER BY w.position", (order_id,))
-    return [{"title": r["title"], "origin": r["origin"], "connector": r["connector"], "licence": r["licence"]}
-            for r in rows]
+    return [{"title": r["title"], "origin": r["origin"], "connector": r["connector"], "licence": r["licence"],
+             "retrieved_at": r["retrieved_at"]} for r in rows]
 
 
 def catalog(store):
