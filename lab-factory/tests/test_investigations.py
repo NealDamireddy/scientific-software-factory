@@ -806,3 +806,18 @@ def test_a_written_draft_and_a_deterministic_procedure_have_no_author_state(stor
     source_drafter.commit(store, order, job["token"], {
         "candidate": {"needs_input": "Which filter?"}, "plan": [], "input_kind": None, "corrections": []})
     assert _author_states(store) == {order: None, plain: None}
+
+
+def test_a_sourcing_stage_draft_is_finding_sources_and_carries_no_tier_yet(store):
+    order = _drafting_procedure(store)
+    store.connection.execute("UPDATE procedure_author_jobs SET stage='sourcing' WHERE work_order_id=?", (order,))
+    resource, = [r for r in investigations.resources(store, "proj") if r["id"] == order]
+    assert resource["status"] == "finding_sources"
+    assert "source_tier" not in resource
+
+
+def test_an_unsourced_draft_reports_its_source_tier(store):
+    order = _drafting_procedure(store)
+    store.connection.execute("UPDATE procedure_author_jobs SET source_tier=4 WHERE work_order_id=?", (order,))
+    resource, = [r for r in investigations.resources(store, "proj") if r["id"] == order]
+    assert resource["source_tier"] == 4 and resource["status"] == "in_progress"
