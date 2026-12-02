@@ -431,11 +431,13 @@ class Store:
         wanted = {"procedure_author_jobs": {
             "stage": "TEXT NOT NULL DEFAULT 'authoring'", "source_tier": "INTEGER",
         }}
+
         def present(table: str) -> set[str]:
             return {row["name"] for row in self.connection.execute(f"PRAGMA table_info({table})")}
 
         for table, columns in wanted.items():
-            if not present(table) or columns.keys() <= present(table):
+            existing = present(table)
+            if not existing or columns.keys() <= existing:
                 continue  # not created yet (_SCHEMA adds it with the columns) or already current
             # Several requests may open an old database at once: hold the write
             # lock and re-read the columns so only one of them adds each column.
