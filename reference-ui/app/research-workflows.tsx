@@ -11,6 +11,7 @@ import {
   apiUrl,
   researchRequest,
   type AnalysisApp,
+  type AttachedSource,
   type Procedure,
   type RequestSummary,
 } from "./research-api";
@@ -325,14 +326,45 @@ export function AppDetail({ id, embedded = false, crumbs }: { id: string; embedd
   );
 }
 
-const draftPending = (draft: Procedure) => draftStatus(draft.state, draft.author ?? null, true).polling;
+export function SourceConnectors() {
+  const { data, error } = useRead<{ enabled: boolean; web: boolean; connectors: string[] }>("method-sources");
+  return (
+    <section className="ws-agent-context">
+      <h3>Method sources</h3>
+      <Notice error={error} />
+      {data && !data.enabled && <p>Source finding is available in local workspaces.</p>}
+      {data?.enabled && (
+        <>
+          {data.connectors.length > 0
+            ? <ul>{data.connectors.map((name) => <li key={name}>{name}</li>)}</ul>
+            : <p>No source connectors are active.</p>}
+          <p>{data.web ? "Web search is on." : "Web search is off."}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+const draftPending = (draft: Procedure) => draftStatus(draft.state, draft.author ?? null, true, draft.source_tier).polling;
+
+const CONNECTOR_LABELS: Record<string, string> = { europepmc: "Europe PMC", protocolsio: "protocols.io", web: "Web" };
+
+// Where the source came from, its licence when known and the day it was retrieved (UTC).
+const attachedSourceDetails = (src: AttachedSource) => [
+  CONNECTOR_LABELS[src.connector] ?? src.connector,
+  src.licence,
+  src.retrieved_at && "retrieved " + src.retrieved_at.slice(0, 10),
+].filter(Boolean).join(" · ");
+
+// Only http(s) origins become links; anything else is shown as text.
+const safeOrigin = (origin: string) => /^https?:\/\//i.test(origin);
 
 export function DraftDetail({ id, open, embedded = false, onChange, crumbs }: {
   id: string; open: (id: string) => void; embedded?: boolean; onChange?: () => void; crumbs?: Crumb[];
 }) {
   const path = endpoints.procedures + "/" + encodeURIComponent(id);
   const { data, error, refresh } = useRead<Procedure>(path, draftPending);
-  const status = data ? draftStatus(data.state, data.author ?? null, data.worker_connected ?? undefined) : undefined;
+  const status = data ? draftStatus(data.state, data.author ?? null, data.worker_connected ?? undefined, data.source_tier) : undefined;
   const [retryError, setRetryError] = useState("");
   const [retrying, setRetrying] = useState(false);
   // A successful retry reads the draft again, which replaces `data` and ends the wait.
@@ -354,6 +386,9 @@ export function DraftDetail({ id, open, embedded = false, onChange, crumbs }: {
   const [text, setText] = useState("");
   const [method, setMethod] = useState("");
   const [sourceId, setSourceId] = useState("");
+  const [ownTitle, setOwnTitle] = useState("");
+  const [ownText, setOwnText] = useState("");
+  const unsourced = data?.state === "in_review" && data.source_tier === 4;
   return (
     <>
       {!embedded && <Header crumbs={crumbs} title={data?.order.objective || "Procedure draft"} refresh={refresh}/>}
@@ -364,7 +399,7 @@ export function DraftDetail({ id, open, embedded = false, onChange, crumbs }: {
             <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}{data.drafted_by && data.submission ? ` · drafted by ${data.drafted_by}` : ""}</p>
           </details> : <p>{data.order.id} · {label(data.state)} · {data.order.experiment_id} revision {data.order.experiment_revision}{data.drafted_by && data.submission ? ` · drafted by ${data.drafted_by}` : ""}</p>}
           {status?.text && <p role="status" className="draft-status">{status.text}</p>}
-          {status?.canRetry && <button className="ws-button" disabled={retrying} onClick={retry}>{retrying ? "Retrying…" : "Try drafting again"}</button>}
+          {status?.canRetry && <button className="ws-button" disabled={retrying} onClick={retry}>{retrying ? "Retrying…" : data.state === "finding_sources" ? "Try finding sources again" : "Try drafting again"}</button>}
           <Notice error={retryError} />
           {embedded && data.state === "needs_input" && <p>This procedure needs input before the worker can finish the draft.</p>}
           {data.previous_order && (
@@ -418,6 +453,39 @@ export function DraftDetail({ id, open, embedded = false, onChange, crumbs }: {
                 ))}
               </ol>
             </>
+          )}
+          {!!data.attached_sources?.length && (
+            <>
+              <h2>Attached sources</h2>
+              <ul>
+                {data.attached_sources.map((src, index) => (
+                  <li key={index}>
+                    {safeOrigin(src.origin)
+                      ? <a href={src.origin} target="_blank" rel="noopener noreferrer">{src.title}</a>
+                      : src.title}
+                    {" · "}{attachedSourceDetails(src)}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {(data.state === "finding_sources" || unsourced) && (
+            <WriteForm
+              path={path + "/sources"}
+              fields={{ title: ownTitle.trim(), text: ownText.trim() }}
+              submitLabel={unsourced ? "Attach source and redraft" : "Use this method"}
+              onSaved={open}
+            >
+              <h3>{unsourced ? "Attach a source instead" : "Supply the method yourself"}</h3>
+              <label>
+                Source title
+                <input required value={ownTitle} onChange={(e) => setOwnTitle(e.target.value)} />
+              </label>
+              <label>
+                Method passage
+                <textarea required maxLength={6000} value={ownText} onChange={(e) => setOwnText(e.target.value)} />
+              </label>
+            </WriteForm>
           )}
           {data.sources.length > 0 && (
             <details>

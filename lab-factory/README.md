@@ -102,6 +102,20 @@ During local review, use [`wo citation`](#inspect-a-pinned-citation) to read a c
 
 The server never runs a model: drafts, apps, plots and analyses wait in a queue for a worker. From the repository root, `npm start` serves the researcher workspace and, when a signed-in Codex CLI is installed, also runs a local worker (`--worker`). Without a CLI it prints `No Codex CLI found: queued work waits for a worker.` and serves without one. To run a worker against another server, from `lab-factory/` use `uv run --locked labfactory worker --url https://SITE/mcp --worker NAME --token-file PATH`. A worker whose Codex CLI is not signed in claims nothing and does not check in, and one whose drafts keep failing pauses drafting for ten minutes; see [Background worker](docs/hosted.md#background-worker).
 
+### Find sources for a procedure
+
+When you ask a question in a local workspace and the project has no method text, intake shows **Finding sources**. A connected Codex worker searches Europe PMC (and protocols.io when a token is set), then the web. The server downloads, stores and attaches what it finds, and the drafter writes a cited procedure. If nothing usable turns up, the worker asks you a question or writes an unsourced draft. A reviewer must confirm each unsourced step in the review portal before approving it.
+
+This needs the local worker, so start with `npm start` from the repository root and sign in with `codex login`. The hosted portal does not find sources and keeps the immediate question.
+
+| Variable | Effect |
+| --- | --- |
+| `LABFACTORY_PROTOCOLSIO_TOKEN` | Optional. Enables protocols.io search. Get a token at [protocols.io/developers](https://www.protocols.io/developers). |
+| `LABFACTORY_SOURCING=0` | Turns source finding off. Intake asks for the method instead. |
+| `LABFACTORY_WEB_SOURCES=0` | Skips web search. The server refuses web candidates. |
+
+Europe PMC downloads are open-access articles, stored with their licence. protocols.io protocols keep a licence only when the API returns one. Web sources are fetched from the page the worker chose and stored without a licence. Every source is stored in the lab's library with its link and retrieval time, and later questions in the same lab reuse it. Search queries derived from your question are sent to Europe PMC, to protocols.io when enabled, and to the Codex web search.
+
 ### Inspect a pinned citation
 
 Run `labfactory --db PATH wo citation ORDER DOCUMENT_ID` to see the document's origin, record ID and revision, document ID, kind, title, source, and full stored text. For example, inspect the lab SOP pinned to the quickstart order.
@@ -224,7 +238,7 @@ command = "uv"
 args = ["run", "--locked", "--project", "/absolute/path to/lab-factory", "labfactory", "--db", "/absolute/path to/labfactory.db", "serve"]
 ```
 
-The agent tools are `list_work_orders`, `claim_work_order`, `get_work_order_context`, `submit_artifact`, and the read-only `get_lab_memory`; a worker can also claim, submit and fail procedure drafts with `claim_procedure_draft`, `submit_procedure_draft` and `fail_procedure_draft`, and `worker_check_in` records that a worker is connected while it works on something long. A rejected order reopens with the submitted artifact and reviewer's reason in its context.
+The agent tools are `list_work_orders`, `claim_work_order`, `get_work_order_context`, `submit_artifact`, and the read-only `get_lab_memory`; a worker can also claim, submit and fail procedure drafts with `claim_procedure_draft`, `submit_procedure_draft` and `fail_procedure_draft`, find published method sources for a draft with `search_method_sources` and `submit_procedure_sources` (local workspaces only), and `worker_check_in` records that a worker is connected while it works on something long. A rejected order reopens with the submitted artifact and reviewer's reason in its context.
 
 `get_work_order_context` also returns the briefing: the `skills` pinned to the work and a `reference_library` of suggested sources matched to the objective and instruments. A procedure work order returns it as a top-level `briefing` field; an analysis request (`APP-` or `PLOT-`) returns it at `contexts[0].briefing` inside `offline_app` or `drift_plot`. Suggested sources are pointers only; a worker cannot cite one until its text is added to the project.
 

@@ -7,6 +7,17 @@ import pytest
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "sourcing: the test runs with server source finding switched on")
+
+
+@pytest.fixture(autouse=True)
+def sourcing_off_unless_marked(request, monkeypatch):
+    """Existing tests keep the immediate rule-based question; sourcing tests opt in with @pytest.mark.sourcing."""
+    if request.node.get_closest_marker("sourcing") is None:
+        monkeypatch.setenv("LABFACTORY_SOURCING", "0")
+
+
 @pytest.fixture(autouse=True)
 def default_reviewer_mode(monkeypatch):
     monkeypatch.delenv("LABFACTORY_PUBLIC_REVIEW", raising=False)

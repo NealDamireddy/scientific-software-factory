@@ -245,6 +245,79 @@ function configureDecision(kind, order, number, digest) {
   byId("reason").required = !approve;
   byId("decision-submit").textContent = requeue ? "Requeue order" : approve ? "Approve and release" : "Reject and reopen";
   byId("decision-submit").className = approve ? "primary" : "danger";
+  byId("decision-submit").disabled = false;
+  byId("signoff-steps").replaceChildren();
+  byId("signoff-steps").hidden = true;
+  byId("decision-dialog").classList.remove("signoff-dialog");
+}
+
+function actionText(action) {
+  if (action === undefined || action === null || action === "") return "";
+  if (typeof action !== "object") return String(action);
+  if (Array.isArray(action)) return JSON.stringify(action);
+  const part = value => value === undefined || value === null || value === "" ? ""
+    : typeof value === "object" ? JSON.stringify(value) : String(value);
+  const settings = Array.isArray(action.settings)
+    ? action.settings.map(item => [item?.parameter, item?.value, item?.unit].map(part).filter(Boolean).join(" ")).filter(Boolean).join(", ")
+    : "";
+  const command = part(action.command), instrument = part(action.instrument_id);
+  if (!command && !instrument) return settings;
+  return (instrument && command ? "On " + instrument + ": " + command : instrument || command) + (settings ? " (" + settings + ")" : "");
+}
+
+// The same wording as render_step, so a reviewer signing off sees the quantities the draft guessed.
+function amountsText(amounts) {
+  const parts = (Array.isArray(amounts) ? amounts : [])
+    .map(item => [item?.what, item?.value, item?.unit]
+      .filter(value => value !== undefined && value !== null && value !== "").map(String).join(" "))
+    .filter(Boolean);
+  return parts.length ? "Amounts, not checked against instrument limits: " + parts.join(", ") : "";
+}
+
+// Unsourced steps keep their original 1-based step number.
+function unsourcedSteps(artifact) {
+  const steps = (Array.isArray(artifact?.steps) ? artifact.steps : [])
+    .map((step, index) => ({step, number: index + 1})).filter(({step}) => step?.unsourced === true);
+  return steps.length ? steps : null;
+}
+
+// Every step of an unsourced draft must be ticked before the reviewer can approve it.
+function showSignoffs(steps) {
+  const list = byId("signoff-steps");
+  const submit = byId("decision-submit");
+  const rows = [];
+  const refresh = () => {
+    const checked = rows.filter(row => row.box.checked).length;
+    submit.textContent = "Approve and release (" + checked + " of " + rows.length + " checked)";
+    submit.disabled = checked !== rows.length;
+  };
+  steps.forEach(({step, number}) => {
+    const item = element("li", undefined, "signoff-step");
+    const head = element("div", undefined, "signoff-head");
+    head.append(element("strong", "Step " + number), element("span", "Unsourced", "status unsourced"));
+    item.append(head, element("p", String(step?.text ?? ""), "signoff-text"));
+    const detail = actionText(step?.action);
+    if (detail) item.append(element("p", detail, "signoff-action mono"));
+    const amounts = amountsText(step?.amounts);
+    if (amounts) item.append(element("p", amounts, "signoff-amounts"));
+    const check = element("label", undefined, "signoff-check");
+    const box = element("input");
+    box.type = "checkbox";
+    box.addEventListener("change", refresh);
+    check.append(box, document.createTextNode("I've checked this step"));
+    const note = element("input");
+    note.type = "text";
+    note.maxLength = 500;
+    note.placeholder = "Optional note";
+    note.setAttribute("aria-label", "Note for step " + number + " (optional)");
+    item.append(check, note);
+    list.append(item);
+    rows.push({box, note, number});
+  });
+  list.hidden = false;
+  byId("decision-dialog").classList.add("signoff-dialog");
+  decision.signoffRows = rows;
+  refresh();
 }
 
 function claimAge(claimedAt) {
@@ -280,6 +353,8 @@ function openDecision(kind, order, submission) {
     ? "Release " + order.id + " submission " + submission.number + " as " + reviewer + "."
     : "Reopen " + order.id + " as " + reviewer + " and send feedback on submission " + submission.number + " to the next worker.";
   openForm(byId("decision-dialog"));
+  const steps = approve ? unsourcedSteps(submission.artifact) : null;
+  if (steps) showSignoffs(steps);
   if (!approve && isTabularOrder(order)) byId("decision-summary").textContent = "Reopen " + order.id + " submission " + submission.number + " as " + reviewer + ". Keep blind control values out of feedback for the worker.";
 }
 
@@ -1491,6 +1566,14 @@ handleForm(byId("decision-form"), async (fields) => {
   if (kind !== "approve") {
     payload.reason = String(fields.get("reason")).trim();
     if (!payload.reason) throw new Error(requeue ? "Enter the reason for requeue." : "Enter the reason for rejection.");
+  }
+  if (decision.signoffRows) {
+    payload.signoffs = decision.signoffRows.flatMap(row => {
+      if (!row.box.checked) return [];
+      const note = row.note.value.trim();
+      return [note ? {step: row.number, note} : {step: row.number}];
+    });
+    if (payload.signoffs.length !== decision.signoffRows.length) throw new Error("Confirm every unsourced step before approving.");
   }
   await post("orders/" + encodeURIComponent(order) + "/" + kind, payload);
   byId("decision-dialog").close();

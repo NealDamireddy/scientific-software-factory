@@ -1,0 +1,9 @@
+{"version": "6.9", "hitCount": 2, "request": {"queryString": "(caffeine uv) AND OPEN_ACCESS:y AND HAS_FT:y", "resultType": "core", "pageSize": 2},
+ "resultList": {"result": [
+  {"id": "42872168", "source": "MED", "pmid": "42872168", "pmcid": "PMC13661006", "doi": "10.1093/bioadv/vbag292",
+   "title": "Caffeine determination in soft drinks by UV spectrophotometry.", "authorString": "He M, Jin S.",
+   "journalInfo": {"issue": "1", "volume": "6", "journal": {"title": "Bioinformatics advances", "isoabbreviation": "Bioinform Adv"}},
+   "pubYear": "2026", "abstractText": "<h4>Motivation</h4>Caffeine is measured by absorbance at 273 nm after dilution.",
+   "isOpenAccess": "Y", "inEPMC": "Y", "license": "cc by"},
+  {"id": "1", "source": "MED", "title": "Record without a PMCID", "pubYear": "2020", "isOpenAccess": "Y"}
+]}}

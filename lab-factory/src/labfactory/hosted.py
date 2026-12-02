@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response, Stream
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import analysis_context, analysis_requests, first_draft, investigations, research_experiments, procedure_demo, procedure_drafts, source_drafter, workers
+from . import analysis_context, analysis_requests, first_draft, investigations, research_experiments, procedure_demo, procedure_drafts, source_drafter, sourcing, workers
 from . import b12_service, briefing, experiment_catalog, honey_service, library, reference_orders, references, tabular_service
 from .artifacts import render_artifact
 from .context import ContextError, experiment_from_dict, lab_from_dict, unique_fields
@@ -470,7 +470,17 @@ async def automatic_procedure(request):
         return first_draft.answer(store, reviewer, order_id, data)
 
     result = await run_in_threadpool(run_store, write, write=True)
-    return _response(result, 202 if result["state"] == "drafting" else 201)
+    # Queued work (finding sources, then drafting) is accepted, not yet created.
+    return _response(result, 202 if result["state"] in ("drafting", "finding_sources") else 201)
+
+
+async def procedure_draft_source(request):
+    reviewer = _reviewer(request)
+    data = await _json_body(request)
+    order_id = request.path_params["id"]
+    result = await run_in_threadpool(
+        run_store, lambda store: first_draft.attach_source(store, reviewer, order_id, data), write=True)
+    return _response(result, 202 if result["state"] in ("drafting", "finding_sources") else 201)
 
 
 async def procedure_retry(request):
@@ -498,6 +508,12 @@ async def connected_workers(request):
         return {"workers": workers.active(store), "connected": workers.any_active(store)}
 
     return _response(await run_in_threadpool(run_store, read))
+
+
+async def method_sources(request):
+    _reviewer(request)
+    return _response({"enabled": sourcing.enabled(), "web": sourcing.web_enabled(),
+                      "connectors": sourcing.connector_labels()})
 
 
 async def honey_catalog(request):
@@ -688,9 +704,9 @@ async def decide(request):
     number = data.get("submission")
     if type(number) is not int or number < 1:
         raise HTTPException(400, "Provide a positive submission number.")
-    if action == "approve" and set(data) == {"submission"}:
+    if action == "approve" and set(data) in ({"submission"}, {"submission", "signoffs"}):
         def review(store):
-            return WorkOrders(store).approve(id, person, number)
+            return WorkOrders(store).approve(id, person, number, data.get("signoffs"))
     elif action == "reject" and set(data) == {"submission", "reason"}:
         def review(store):
             return WorkOrders(store).reject(id, person, number, data["reason"])
@@ -840,8 +856,10 @@ reviewer_api = Starlette(routes=[
     Route("/api/procedure-drafts", automatic_procedure, methods=["GET", "POST"]),
     Route("/api/procedure-drafts/{id}", automatic_procedure, methods=["GET"]),
     Route("/api/procedure-drafts/{id}/answers", automatic_procedure, methods=["POST"]),
+    Route("/api/procedure-drafts/{id}/sources", procedure_draft_source, methods=["POST"]),
     Route("/api/procedure-drafts/{id}/retry", procedure_retry, methods=["POST"]),
     Route("/api/workers", connected_workers, methods=["GET"]),
+    Route("/api/method-sources", method_sources, methods=["GET"]),
     Route("/api/honey", honey_catalog), Route("/api/honey/orders", honey_create, methods=["POST"]),
     Route("/api/honey/orders/{id}", honey_order),
     Route("/api/honey/orders/{id}/run", honey_run, methods=["POST"]),
@@ -868,7 +886,7 @@ def research_access(api, origin):
 
     async def routed(scope, receive, send):
         path = scope.get("path", "")
-        if scope["type"] == "http" and (path in ("/api/experiments", "/api/research-projects", "/api/investigations", "/api/workers") or any(
+        if scope["type"] == "http" and (path in ("/api/experiments", "/api/research-projects", "/api/investigations", "/api/workers", "/api/method-sources") or any(
             path == base or path.startswith(base + "/") for base in ("/api/analysis/apps", "/api/procedure-drafts", "/api/research-experiments", "/api/library")
         )):
             await cors({**scope, "research_origin": origin}, receive, send)

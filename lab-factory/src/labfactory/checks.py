@@ -118,10 +118,10 @@ def _procedure_checks(prefix: str, step: ProcedureStep, citations: CitationIndex
             f"{', '.join(matches)}: put instrument values in the action "
             "and hand-measured values in amounts"
         )
-    results = [
-        CheckResult(prefix + "citations", not citation_errors, citation_detail),
-        CheckResult(prefix + "text values", not matches, text_detail),
-    ]
+    results = [CheckResult(prefix + "text values", not matches, text_detail)]
+    if not step.unsourced:
+        # An unsourced step carries no citations by construction; its evidence check names it instead.
+        results.insert(0, CheckResult(prefix + "citations", not citation_errors, citation_detail))
     for amount in step.amounts:
         known = is_known_unit(amount.unit)
         detail = f"known unit {amount.unit}" if known else f"unknown unit {amount.unit}"

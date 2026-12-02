@@ -8,13 +8,18 @@ def finish_drafts(run_store=None, raise_errors=False):
 
     A completion that raises leaves its draft failed once (still "drafting"); the exception is
     re-raised only with raise_errors=True. An order that comes up a second time stops the loop.
+    A draft that is finding sources is skipped: the worker's source step owns it, not complete().
     """
     if run_store is None:
         from labfactory.hosted_storage import run_store
-    seen, done = set(), []
-    while (order_id := run_store(source_drafter.next_job)) is not None and order_id not in seen:
+    seen, skipped, done = set(), [], []
+    while ((order_id := run_store(lambda store: source_drafter.next_job(store, skipped))) is not None
+           and order_id not in seen):
         seen.add(order_id)
         pending = run_store(lambda store: first_draft.detail(store, order_id))
+        if pending["state"] == "finding_sources":
+            skipped.append(order_id)
+            continue
         try:
             result = source_drafter.complete(run_store, pending)
         except Exception:

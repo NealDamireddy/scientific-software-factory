@@ -121,6 +121,21 @@ def add(store, actor: str, text: str, *, source_id: str | None = None, title: st
     return _store(store, actor, text, source_id, scope, kind, title, origin)
 
 
+def fetched_source_id(url: str) -> str:
+    return "fetched-" + hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+
+
+def add_fetched(store, actor: str, *, lab_id: str, kind: str, title: str, origin: str, connector: str,
+                licence: str | None, retrieved_at: str, text: str) -> dict:
+    """Store downloaded source text in a lab's library, recording where and when it was retrieved."""
+    _validate_text(text)
+    entry = _store(store, actor, text, fetched_source_id(origin), lab_scope(lab_id), kind, title, origin)
+    store.connection.execute(
+        "INSERT OR REPLACE INTO library_provenance (entry_id, connector, licence, retrieved_at) "
+        "VALUES (?, ?, ?, ?)", (entry["id"], connector, licence, retrieved_at))
+    return entry
+
+
 def append(store, actor: str, passage: str, *, source_id: str | None = None, title: str | None = None,
            lab_id: str) -> dict | None:
     """Add a passage to what the lab sees for a source, keeping the earlier text and passage numbers."""
@@ -184,24 +199,31 @@ def share(store, actor: str, entry_id: int, lab_id: str) -> dict:
 
 
 def pin(store, work_order_id: str, entries: list[dict]) -> list[dict]:
-    """Pin entry rows to an order in the given order, skipping document ids already pinned."""
+    """Pin entry rows in order, skipping ids already pinned; return those left out by the count or byte limit."""
+    skipped = []
     with store.transaction():
         have = {r["document_id"] for r in store.connection.execute(
             "SELECT document_id FROM work_order_library WHERE work_order_id = ?", (work_order_id,))}
         position = store.connection.execute(
             "SELECT COALESCE(MAX(position), 0) FROM work_order_library WHERE work_order_id = ?",
             (work_order_id,)).fetchone()[0]
-        for entry in entries:
-            if len(have) >= MAX_PINNED:
-                break
+        size = store.connection.execute(
+            "SELECT COALESCE(SUM(length(CAST(t.text AS BLOB))), 0) FROM work_order_library w "
+            "JOIN library_entries e ON e.id = w.entry_id JOIN library_texts t ON t.digest = e.text_digest "
+            "WHERE w.work_order_id = ?", (work_order_id,)).fetchone()[0]
+        for index, entry in enumerate(entries):
             if entry["document_id"] in have:
                 continue
+            if len(have) >= MAX_PINNED or size + entry["bytes"] > MAX_PINNED_BYTES:
+                skipped = [e for e in entries[index:] if e["document_id"] not in have]
+                break
+            size += entry["bytes"]
             position += 1
             have.add(entry["document_id"])
             store.connection.execute(
                 "INSERT INTO work_order_library (work_order_id, document_id, entry_id, position) "
                 "VALUES (?, ?, ?, ?)", (work_order_id, entry["document_id"], entry["id"], position))
-    return pinned(store, work_order_id)
+    return skipped
 
 
 def pinned(store, work_order_id: str) -> list[dict]:

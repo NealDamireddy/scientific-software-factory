@@ -4,7 +4,7 @@ from dataclasses import asdict, replace
 import json
 import re
 
-from . import briefing, library, method_drafter, procedure_drafts, source_drafter, workers
+from . import briefing, library, method_drafter, procedure_drafts, source_drafter, sourcing, workers
 from .artifacts import parse_artifact
 from .checks import check_artifact
 from .context import ContextError, Lab, canonical_digest, canonical_json, experiment_from_dict, lab_from_dict
@@ -29,9 +29,11 @@ def _row(store, order_id):
     return row
 
 
-def _state(status, submitted, question, successor):
+def _state(status, submitted, question, successor, stage=None):
     if successor:
         return "superseded"
+    if stage == "sourcing" and not submitted:
+        return "finding_sources"
     if not submitted:
         return "drafting"
     if status == "in_progress" and question:
@@ -39,11 +41,23 @@ def _state(status, submitted, question, successor):
     return status
 
 
+def _attached_sources(store, order_id):
+    """Fetched sources pinned to the order, in pin order; sources the researcher added have no provenance."""
+    rows = store.connection.execute(
+        "SELECT e.title, e.origin, p.connector, p.licence, p.retrieved_at FROM work_order_library w "
+        "JOIN library_entries e ON e.id = w.entry_id JOIN library_provenance p ON p.entry_id = e.id "
+        "WHERE w.work_order_id = ? ORDER BY w.position", (order_id,))
+    return [{"title": r["title"], "origin": r["origin"], "connector": r["connector"], "licence": r["licence"],
+             "retrieved_at": r["retrieved_at"]} for r in rows]
+
+
 def catalog(store):
     rows = store.connection.execute("""
         SELECT o.id, o.objective, o.experiment_id, o.status, s.number,
-               json_extract(s.artifact, '$.needs_input') AS question, successor.work_order_id AS successor
+               json_extract(s.artifact, '$.needs_input') AS question, successor.work_order_id AS successor,
+               j.stage AS stage
         FROM automatic_procedures AS a JOIN work_orders AS o ON o.id = a.work_order_id
+        LEFT JOIN procedure_author_jobs AS j ON j.work_order_id = o.id
         LEFT JOIN procedure_drafts AS successor ON successor.previous_order = o.id
         LEFT JOIN submissions AS s ON s.work_order_id = o.id AND s.number = (
             SELECT MAX(number) FROM submissions WHERE work_order_id = o.id
@@ -51,7 +65,7 @@ def catalog(store):
         ORDER BY o.rowid DESC
     """)
     return {"drafts": [{"id": r["id"], "objective": r["objective"], "experiment_id": r["experiment_id"],
-                        "status": _state(r["status"], r["number"], r["question"], r["successor"])} for r in rows]}
+                        "status": _state(r["status"], r["number"], r["question"], r["successor"], r["stage"])} for r in rows]}
 
 
 def detail(store, order_id):
@@ -62,7 +76,10 @@ def detail(store, order_id):
     lab, exp = orders.pinned_context(order_id)
     linked = procedure_drafts.info(store, order_id)
     question = submission.artifact.get("needs_input") if submission else None
-    state = _state(order.status, submission, question, linked["next_order"])
+    author = source_drafter.job_state(store, order_id)
+    tier = store.connection.execute("SELECT source_tier FROM procedure_author_jobs WHERE work_order_id=?",
+                                    (order_id,)).fetchone()
+    state = _state(order.status, submission, question, linked["next_order"], author["stage"] if author else None)
     plan = json.loads(row["plan"])
     sources = procedure_drafts.review_passages(lab, exp, submission.artifact) if submission else []
     if question and row["question_step"] is not None:
@@ -90,8 +107,10 @@ def detail(store, order_id):
         "input_kind": input_kind,
         "documents": [{"id": d.id, "title": d.title, "kind": d.kind} for d in (*exp.documents, *lab.documents)],
         "order": asdict(order), "state": state, "question": question,
-        "author": source_drafter.job_state(store, order_id),
-        "worker_connected": workers.any_active(store) if state == "drafting" else None,
+        "author": author,
+        "worker_connected": workers.any_active(store) if state in ("drafting", "finding_sources") else None,
+        "source_tier": tier["source_tier"] if tier else None,
+        "attached_sources": _attached_sources(store, order_id),
         "drafted_by": claimant["worker"] if claimant else None,
         "question_step": None if row["question_step"] is None else row["question_step"] + 1,
         "previous_order": linked["previous_order"], "next_order": linked["next_order"],
@@ -117,11 +136,11 @@ def _cached(store, actor, data, previous):
     return fingerprint, row["work_order_id"] if row else None
 
 
-def _register_author(store, order, actor, data, fingerprint):
+def _register_author(store, order, actor, data, fingerprint, *, stage="authoring"):
     store.connection.execute(
         "INSERT INTO automatic_procedures(work_order_id,actor,request_id,request_digest,plan) VALUES (?,?,?,?,?)",
         (order.id, actor, data["request_id"], fingerprint, "[]"))
-    source_drafter.register(store, order.id)
+    source_drafter.register(store, order.id, stage=stage)
     return detail(store, order.id)
 
 
@@ -135,6 +154,8 @@ def _compile(store, order, actor, data, fingerprint, document_id, *, previous_pl
         # Pinned library text alone does not justify queueing a draft when no worker is connected.
         if lab.documents or stored.documents or source_drafter.available(store):
             return _register_author(store, order, actor, data, fingerprint)
+    if document_id is None and not documents and sourcing.enabled():
+        return _register_author(store, order, actor, data, fingerprint, stage="sourcing")
     method, question = method_drafter.select_method(lab, experiment, document_id)
     plan = []
     if method:
@@ -210,6 +231,28 @@ def start(store, actor, data, *, library_entries=()):
         order = procedure_drafts.create(store, experiment_id, actor)
         library.pin(store, order.id, list(library_entries))
         return _compile(store, order, actor, data, fingerprint, method_id)
+
+
+def attach_source(store, actor, order_id, data):
+    """Draft from a method the researcher or reviewer supplies, while sources are being searched for or in place
+    of an unsourced draft. The successor goes straight to authoring with that text as its pinned source."""
+    if set(data) - {"request_id"} not in ({"title", "text"}, {"title", "text", "source_id"}):
+        raise ContextError("Supply a source title and text, and optionally a library source_id.")
+    with store.transaction():
+        fingerprint, cached = _cached(store, actor, data, order_id)
+        if cached:
+            return detail(store, cached)
+        current = detail(store, order_id)
+        if not (current["state"] == "finding_sources" or (
+                current["state"] == "in_review" and current["source_tier"] == procedure_drafts.UNSOURCED_TIER)):
+            raise WorkOrderError("This draft is not waiting for a source.")
+        # The job row stays, since claims and decision evidence reference it. Clearing its lease voids any
+        # worker's sourcing token, and source_drafter never leases an order that has a successor.
+        store.connection.execute("UPDATE procedure_author_jobs SET token=NULL, expires=NULL WHERE work_order_id=?",
+                                 (order_id,))
+        new_id = procedure_drafts.add_source(store, order_id, actor, _text(data, "title"), data["text"],
+                                             data.get("source_id"), require_question=False)
+        return _register_author(store, WorkOrders(store).get(new_id), actor, data, fingerprint)
 
 
 def answer(store, actor, order_id, data):

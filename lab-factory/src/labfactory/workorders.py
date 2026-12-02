@@ -67,6 +67,32 @@ def _actor(name: str) -> None:
         raise WorkOrderError("actor name must be nonempty and printable")
 
 
+SIGNOFF_RULE = "Confirm every unsourced step before approving."
+SIGNOFF_NOTE_LIMIT = 500
+
+
+def _signoffs(signoffs, unsourced: set[int]) -> list[tuple[int, str | None]]:
+    """The (step, note) sign-offs, which must name each unsourced step exactly once and nothing else."""
+    if not unsourced:
+        if signoffs not in (None, []):
+            raise WorkOrderError("This submission has no unsourced steps to sign off.")
+        return []
+    if not isinstance(signoffs, list):
+        raise WorkOrderError(SIGNOFF_RULE)
+    confirmed = []
+    for item in signoffs:
+        if not isinstance(item, dict) or set(item) - {"step", "note"} or type(item.get("step")) is not int:
+            raise WorkOrderError("Each sign-off names a step number and an optional note.")
+        note = item.get("note")
+        if note is not None and (not isinstance(note, str) or not note.isprintable()
+                                 or len(note) > SIGNOFF_NOTE_LIMIT):
+            raise WorkOrderError(f"A sign-off note must be printable text of at most {SIGNOFF_NOTE_LIMIT} characters.")
+        confirmed.append((item["step"], (note.strip() or None) if note is not None else None))
+    if sorted(step for step, _ in confirmed) != sorted(unsourced):
+        raise WorkOrderError(SIGNOFF_RULE)
+    return confirmed
+
+
 class WorkOrders:
     def __init__(self, store: Store):
         self.store = store
@@ -178,6 +204,9 @@ class WorkOrders:
                 return procedure_drafts.question_check(data)
             procedure = parse_artifact(order.kind, data)
             results = check_artifact(procedure, lab, exp)
+            if any(step.unsourced for step in procedure.steps) and not (
+                    draft and procedure_drafts.source_tier(self.store, order.id) == procedure_drafts.UNSOURCED_TIER):
+                results.append(CheckResult("unsourced steps", False, procedure_drafts.UNSOURCED_RULE))
             if draft or any(step.evidence for step in procedure.steps):
                 results.extend(procedure_drafts.evidence_checks(procedure, lab, exp, required=bool(draft)))
             if draft:
@@ -341,7 +370,8 @@ class WorkOrders:
             raise WorkOrderError(f"submission {number} has not passed its checks")
         return order, latest
 
-    def approve(self, id: str, person: str, submission: int) -> WorkOrder:
+    def approve(self, id: str, person: str, submission: int, signoffs: list[dict] | None = None) -> WorkOrder:
+        """Release a passed submission. Each unsourced step needs the reviewer's sign-off: [{step, note?}]."""
         _actor(person)
         with self.store.transaction():
             order, latest = self._reviewed(id, submission)
@@ -355,13 +385,22 @@ class WorkOrders:
                     results, _ = tabular_service.submission_checks(self.store, order, latest.artifact, approval=submission)
                 else:
                     results = self._check(order, latest.artifact)
+                unsourced = set()
+                if order.kind == "procedure":
+                    steps = parse_artifact(order.kind, latest.artifact).steps
+                    unsourced = {number for number, step in enumerate(steps, 1) if step.unsourced}
             except ArtifactError as exc:
                 raise WorkOrderError(f"submission {submission} is invalid under current checks: {exc}") from exc
             if not all_passed(results):
                 failures = ", ".join(f"{r.name}: {r.detail}" for r in results if not r.passed)
                 raise WorkOrderError(f"submission {submission} fails current checks: {failures}")
+            confirmed = _signoffs(signoffs, unsourced)
             self._transition(id, "in_review", "released", latest.worker, submission)
             self._event(id, "approved", person, submission, latest.artifact_digest)
+            for step, note in confirmed:
+                self.db.execute(
+                    """INSERT INTO step_signoffs (work_order_id, submission, artifact_digest, step, reviewer, note)
+                       VALUES (?,?,?,?,?,?)""", (id, submission, latest.artifact_digest, step, person, note))
             from . import memory_capture
             memory_capture.on_release(self.store, order, submission)
             return self.get(id)

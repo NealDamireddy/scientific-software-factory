@@ -9,13 +9,29 @@ export function draftStatus(
   state: string,
   author: AuthorState,
   connected: boolean | undefined,
+  sourceTier?: number | null,
 ): { text: string; polling: boolean; canRetry: boolean } {
-  if (state !== "drafting") return { text: "", polling: false, canRetry: false };
+  if (state === "in_review" && sourceTier === 4) {
+    return { text: "Unsourced draft. A reviewer must confirm each step.", polling: false, canRetry: false };
+  }
+  const finding = state === "finding_sources";
+  if (state !== "drafting" && !finding) return { text: "", polling: false, canRetry: false };
   if (author?.state === "failed") {
     return {
-      text: "Drafting failed after 3 attempts: " + (author.error || "no details were recorded"),
+      text: (finding ? "Finding sources" : "Drafting") + " failed after 3 attempts: " + (author.error || "no details were recorded"),
       polling: false,
       canRetry: true,
+    };
+  }
+  if (finding) {
+    // Unknown is treated as connected, as for a queued draft.
+    const failedBefore = author?.state === "queued" && author.attempts > 0
+      ? `Attempt ${author.attempts} of 3 failed: ${author.error ? author.error.replace(/\.$/, "") : "no details were recorded"}. It will be tried again in a few minutes.`
+      : "";
+    return {
+      text: connected === false ? "Waiting for a worker to look for sources." : failedBefore || "Looking for published methods…",
+      polling: true,
+      canRetry: false,
     };
   }
   if (author?.state === "running") {

@@ -255,3 +255,13 @@ dialog::backdrop {background:#0e241a82}
 .memory-item:first-child {border-top:0}
 .inline-form {display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .panel-body .inline-form .primary {margin-top:0}
+.signoff-steps {list-style:none;margin:12px 0 0;padding:0;max-height:50vh;overflow:auto}
+.signoff-step {border-top:1px solid var(--line);padding:10px 0;display:grid;gap:6px}
+.signoff-head {display:flex;align-items:center;gap:10px}
+.signoff-text,.signoff-action,.signoff-amounts {margin:0;overflow-wrap:anywhere}.signoff-amounts {font-size:.88rem}.signoff-action {font-size:.82rem;color:var(--muted)}
+.signoff-check {display:flex;align-items:center;gap:8px;font-weight:600}
+.status.unsourced {background:#fff4d8;border-color:#e8d8ad;color:#805a0b}
+.signoff-check {margin:0}
+.signoff-check input {width:auto;min-height:0;padding:0;margin:0;flex:none;accent-color:#235d3d}
+dialog.signoff-dialog {width:min(640px,calc(100vw - 32px))}
+dialog.signoff-dialog:not([open]) {display:none}

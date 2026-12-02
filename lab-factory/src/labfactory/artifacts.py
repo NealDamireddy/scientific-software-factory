@@ -69,6 +69,9 @@ class ProcedureStep:
     action: Action | None = None
     amounts: tuple[Amount, ...] = ()
     evidence: tuple[Evidence, ...] = ()
+    # Written without a source, only after source finding found nothing. Submitted JSON
+    # carries the field only when it is true, so sourced artifacts keep their digests.
+    unsourced: bool = False
 
 
 @dataclass(frozen=True)
@@ -147,16 +150,23 @@ def _evidence(value: object) -> Evidence:
 
 
 def _procedure_step(value: object) -> ProcedureStep:
-    data = _fields(value, ("text",), ("citations", "action", "amounts", "evidence"))
+    data = _fields(value, ("text",), ("citations", "action", "amounts", "evidence", "unsourced"))
     if not isinstance(data["text"], str):
         raise ArtifactError("text must be a string")
-    return ProcedureStep(
+    unsourced = data.get("unsourced", False)
+    if type(unsourced) is not bool:
+        raise ArtifactError("unsourced must be a boolean")
+    step = ProcedureStep(
         text=data["text"],
         citations=_items(data.get("citations", []), "citations", lambda c: _label(c, "citation")),
         action=_action(data["action"]) if data.get("action") is not None else None,
         evidence=_items(data.get("evidence", []), "evidence", _evidence),
         amounts=_items(data.get("amounts", []), "amounts", _amount),
+        unsourced=unsourced,
     )
+    if step.unsourced and (step.evidence or step.citations):
+        raise ArtifactError("an unsourced step cannot carry evidence")
+    return step
 
 
 def parse_artifact(kind: str, data: dict) -> RunPlan | Procedure | AnalysisApp:
@@ -180,7 +190,10 @@ def parse_artifact(kind: str, data: dict) -> RunPlan | Procedure | AnalysisApp:
             _label(data["instrument_id"], "instrument_id"),
             _items(data["steps"], "steps", _run_step),
         )
-    return Procedure(_items(data["steps"], "steps", _procedure_step))
+    procedure = Procedure(_items(data["steps"], "steps", _procedure_step))
+    if len({step.unsourced for step in procedure.steps}) > 1:
+        raise ArtifactError("a draft cannot mix sourced and unsourced steps")
+    return procedure
 
 
 def format_number(value: float) -> str:
@@ -221,7 +234,8 @@ def render_step(step: ProcedureStep) -> list[str]:
 def render_procedure(procedure: Procedure) -> str:
     sections = []
     for index, step in enumerate(procedure.steps, start=1):
-        lines = [f"Step {index}", *(f"  {line}" for line in render_step(step))]
+        heading = f"Step {index} [unsourced: needs reviewer sign-off]" if step.unsourced else f"Step {index}"
+        lines = [heading, *(f"  {line}" for line in render_step(step))]
         sections.append("\n".join(lines))
     return "\n\n".join(sections)
 

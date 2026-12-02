@@ -96,7 +96,16 @@ def node_detail(store: Store, node: str, depth: int = 1) -> dict:
         result = {"node": root, "edges": edges, "truncated": len(rows) > EDGE_LIMIT}
         if root["kind"] in ("instrument", "protocol", "application"):
             result["outcomes"] = outcomes(db, root)
+        if root["kind"] == "protocol":
+            result["provenance"] = provenance(db, root["ref"])
         return result
+
+
+def provenance(db: sqlite3.Connection, resource_id: str | None) -> str | None:
+    """How a released procedure was grounded: 'sourced', 'reviewer_signed', or None if not recorded."""
+    row = db.execute("SELECT provenance FROM memory_release_provenance WHERE resource_id=? "
+                     "ORDER BY submission DESC LIMIT 1", (resource_id,)).fetchone()
+    return row[0] if row else None
 
 
 def queue(store: Store, lab_id: str) -> dict:

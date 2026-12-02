@@ -81,3 +81,33 @@ test("a queued draft with failed attempts still reports a missing worker first",
   assert.equal(draftStatus("drafting", { state: "queued", attempts: 2, error: "x", retry_in: 5 }, false).text
     .startsWith("Queued. No drafting worker"), true);
 });
+
+test("finding_sources with no worker waits", () => {
+  assert.deepEqual(draftStatus("finding_sources", null, false),
+    { text: "Waiting for a worker to look for sources.", polling: true, canRetry: false });
+});
+
+test("finding_sources with a worker looks for methods", () => {
+  const looking = { text: "Looking for published methods…", polling: true, canRetry: false };
+  assert.deepEqual(draftStatus("finding_sources", null, true), looking);
+  assert.deepEqual(draftStatus("finding_sources", { state: "running", attempts: 1, error: null }, undefined), looking);
+});
+
+test("failed source finding says so and offers a retry", () => {
+  assert.deepEqual(draftStatus("finding_sources", { state: "failed", attempts: 3, error: "boom" }, true),
+    { text: "Finding sources failed after 3 attempts: boom", polling: false, canRetry: true });
+  assert.deepEqual(draftStatus("finding_sources", { state: "failed", attempts: 3, error: null }, false),
+    { text: "Finding sources failed after 3 attempts: no details were recorded", polling: false, canRetry: true });
+});
+
+test("finding_sources keeps the attempt wording", () => {
+  assert.equal(draftStatus("finding_sources", { state: "queued", attempts: 1, error: "x", retry_in: 5 }, true).text
+    .startsWith("Attempt 1 of 3 failed: x"), true);
+});
+
+test("unsourced review asks for sign-off", () => {
+  assert.deepEqual(draftStatus("in_review", null, true, 4),
+    { text: "Unsourced draft. A reviewer must confirm each step.", polling: false, canRetry: false });
+  assert.deepEqual(draftStatus("in_review", null, true, 2), none);
+  assert.deepEqual(draftStatus("in_review", null, true), none);
+});

@@ -25,6 +25,18 @@ INSTRUCTIONS = (
 )
 
 
+# Source finding sets this tier, and only this tier, when it found nothing to draft from.
+UNSOURCED_TIER = 4
+UNSOURCED_RULE = "Unsourced steps are allowed only after source finding found nothing."
+
+
+def source_tier(store, order_id):
+    """The tier source finding settled on for this order; None for an order without a draft job."""
+    row = store.connection.execute("SELECT source_tier FROM procedure_author_jobs WHERE work_order_id=?",
+                                   (order_id,)).fetchone()
+    return row["source_tier"] if row else None
+
+
 def passages(lab, experiment):
     """Stable passage numbers within a pinned document, including long single-line records."""
     for doc in (*lab.documents, *experiment.documents):
@@ -94,6 +106,10 @@ def evidence_checks(procedure, lab, experiment, *, required):
     indexed = {(p["document"], p["passage"]): p["text"] for p in passages(lab, experiment)}
     results = []
     for index, step in enumerate(procedure.steps, 1):
+        if step.unsourced:
+            results.append(CheckResult(f"step {index}: unsourced", True,
+                                       "No source found. A reviewer must confirm this step."))
+            continue
         if not required and not step.evidence:
             continue
         issues = []
@@ -174,7 +190,11 @@ def _known_source(store, lab_id, source_id):
     raise ContextError("Unknown library source.")
 
 
-def add_source(store, order_id, reviewer, title, text, source_id=None):
+def add_source(store, order_id, reviewer, title, text, source_id=None, *, require_question=True):
+    """Save the method text in a new experiment revision and start a successor order that uses it.
+
+    Without ``require_question`` the caller has checked that the draft is waiting for a source in another way.
+    """
     orders = WorkOrders(store)
     with store.transaction():
         order = orders.get(order_id)
@@ -185,7 +205,8 @@ def add_source(store, order_id, reviewer, title, text, source_id=None):
         if draft["next_order"]:
             raise WorkOrderError(f"A follow-up already exists: {draft['next_order']}")
         latest = orders.submission(order_id)
-        if order.status != "in_progress" or latest is None or "needs_input" not in latest.artifact:
+        if require_question and (order.status != "in_progress" or latest is None
+                                 or "needs_input" not in latest.artifact):
             raise WorkOrderError("This draft has no pending source question.")
         experiment, revision = store.get_experiment(order.experiment_id)
         if revision.number != order.experiment_revision:

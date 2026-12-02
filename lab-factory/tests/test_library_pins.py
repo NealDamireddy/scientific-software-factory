@@ -97,7 +97,8 @@ def test_pin_is_capped_deduplicated_and_ordered(store, setup):
     order = order_for(store, setup, *entries)
     pins = library.pinned(store, order.id)
     assert [p["document_id"] for p in pins] == [e["document_id"] for e in entries[:8]]
-    assert len(library.pin(store, order.id, [entries[0]])) == 8
+    assert library.pin(store, order.id, [entries[0]]) == []
+    assert len(library.pinned(store, order.id)) == 8
     other = order_for(store, setup, private, entries[0])
     pins = library.pinned(store, other.id)
     assert [(p["scope"], p["title"]) for p in pins] == [("lab", "Private"), ("shared", "Source 0")]

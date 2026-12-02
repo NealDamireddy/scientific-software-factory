@@ -15,7 +15,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import reference_resources
+from . import reference_resources, sourcing
 from .agent import AgentTools
 
 
@@ -158,6 +158,31 @@ def _agent_server(run_store, agent_name: str, security: TransportSecuritySetting
         """Release a leased draft and count one failed attempt."""
         return draft_denied(worker) or await stored(
             lambda agent: agent.fail_procedure_draft(worker, work_order_id, token, error), write=True)
+
+    async def sourced(operation):
+        """Run a source-finding call on the server's own store; it opens several transactions itself."""
+        if not sourcing.enabled():
+            return {"error": "Source finding is available in local workspaces."}
+        try:
+            return await to_thread.run_sync(lambda: operation(run_store))
+        except Exception as exc:
+            # Database/provider errors can contain connection details. Keep them off the wire.
+            logger.error("Source finding operation failed (%s)", type(exc).__name__)
+            raise RuntimeError("Source finding could not be completed. Retry the call.") from None
+
+    @server.tool()
+    async def search_method_sources(worker: str, work_order_id: str, token: str, tier: int,
+                                    queries: list[str] = [], urls: list[str] = []) -> dict:
+        """Search method databases (tier 2, 1 to 3 queries) or check web pages (tier 3, up to 3 https URLs) for a draft that is finding sources."""
+        return draft_denied(worker) or await sourced(lambda run: sourcing.search(
+            run, worker, work_order_id, token, tier, queries=queries, urls=urls))
+
+    @server.tool()
+    async def submit_procedure_sources(worker: str, work_order_id: str, token: str, tier: int,
+                                       picks: list[str]) -> dict:
+        """Attach up to 3 candidates found by search_method_sources at this tier; an empty list records that none fit."""
+        return draft_denied(worker) or await sourced(lambda run: sourcing.submit(
+            run, worker, work_order_id, token, tier, picks))
 
     @server.tool()
     async def get_lab_memory(lab_id: str, node_id: str = "", kind: str = "") -> dict:

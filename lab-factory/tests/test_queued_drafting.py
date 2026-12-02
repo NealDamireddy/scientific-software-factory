@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
-from labfactory import decision_evidence, paper_review, source_drafter, workers
+from labfactory import decision_evidence, paper_review, source_drafter, sourcing, workers
 from labfactory.context import Document
 from labfactory.hosted import application
 from labfactory.hosted_auth import password_hash, token_digest
@@ -74,7 +74,7 @@ def test_start_returns_at_once_with_a_queued_draft(api, monkeypatch):
     assert response.status_code == 202
     draft = response.json()
     assert draft["state"] == "drafting" and draft["submission"] is None
-    assert draft["author"] == {"state": "queued", "attempts": 0, "error": None, "retry_in": 0}
+    assert draft["author"] == {"state": "queued", "stage": "authoring", "attempts": 0, "error": None, "retry_in": 0}
 
 
 def test_investigation_returns_at_once(api, monkeypatch):
@@ -91,7 +91,7 @@ def test_investigation_returns_at_once(api, monkeypatch):
     procedure, = [r for r in response.json()["resources"] if r["kind"] == "procedure"]
     assert procedure["status"] == "drafting" and not procedure["reused"]
     assert run_store(lambda s: source_drafter.job_state(s, procedure["id"])) == {
-        "state": "queued", "attempts": 0, "error": None, "retry_in": 0}
+        "state": "queued", "stage": "authoring", "attempts": 0, "error": None, "retry_in": 0}
 
 
 def test_worker_completion_is_visible_on_the_next_read(api, monkeypatch, finish_drafts):
@@ -109,14 +109,14 @@ def test_worker_completion_is_visible_on_the_next_read(api, monkeypatch, finish_
 def test_detail_reports_queue_state(api):
     order_id = _start(api)["order"]["id"]
     read = lambda: api.get(f"{PATH}/{order_id}").json()["author"]
-    assert read() == {"state": "queued", "attempts": 0, "error": None, "retry_in": 0}
+    assert read() == {"state": "queued", "stage": "authoring", "attempts": 0, "error": None, "retry_in": 0}
     job = run_store(lambda s: source_drafter.claim(s, order_id), write=True)
     assert read()["state"] == "running"
     for attempt in range(source_drafter.MAX_ATTEMPTS):
         token = job["token"] if attempt == 0 else run_store(
             lambda s: source_drafter.claim(s, order_id), write=True)["token"]
         run_store(lambda s: source_drafter.fail(s, order_id, token, "the model timed out"), write=True)
-    assert read() == {"state": "failed", "attempts": 3, "error": "the model timed out", "retry_in": 0}
+    assert read() == {"state": "failed", "stage": "authoring", "attempts": 3, "error": "the model timed out", "retry_in": 0}
     assert api.get(f"{PATH}/{order_id}").json()["state"] == "drafting"
 
 
@@ -135,7 +135,7 @@ def test_retry_resets_a_failed_draft(api, monkeypatch):
     response = retry(order_id)
     assert response.status_code == 200
     assert response.json()["state"] == "drafting"
-    assert response.json()["author"] == {"state": "queued", "attempts": 0, "error": None, "retry_in": 0}
+    assert response.json()["author"] == {"state": "queued", "stage": "authoring", "attempts": 0, "error": None, "retry_in": 0}
     response = retry(order_id)
     assert response.status_code == 409 and response.json()["error"] == "This draft has not failed."
     # A deterministic order has no author job; an unknown order is unknown.
@@ -162,7 +162,7 @@ def test_answer_returns_at_once(api, monkeypatch, finish_drafts):
     assert response.status_code == 202
     successor = response.json()
     assert successor["state"] == "drafting" and successor["previous_order"] == order_id
-    assert successor["author"] == {"state": "queued", "attempts": 0, "error": None, "retry_in": 0}
+    assert successor["author"] == {"state": "queued", "stage": "authoring", "attempts": 0, "error": None, "retry_in": 0}
     assert api.post(f"{PATH}/{order_id}/answers", json=answer).json() == successor
 
 
@@ -174,6 +174,15 @@ def test_workers_endpoint_lists_connected_workers(api, monkeypatch):
     assert [w["worker"] for w in body["workers"]] == ["Bench worker"]
     require_a_session(monkeypatch)
     assert api.get("/api/workers").status_code == 401
+
+
+def test_method_sources_endpoint_reports_the_connectors(api, monkeypatch):
+    monkeypatch.setattr(sourcing, "enabled", lambda: True)
+    monkeypatch.setattr(sourcing, "web_enabled", lambda: False)
+    monkeypatch.setattr(sourcing, "connector_labels", lambda: ["Europe PMC"])
+    assert api.get("/api/method-sources").json() == {"enabled": True, "web": False, "connectors": ["Europe PMC"]}
+    require_a_session(monkeypatch)
+    assert api.get("/api/method-sources").status_code == 401
 
 
 def test_no_route_reaches_the_model(api, monkeypatch, finish_drafts):

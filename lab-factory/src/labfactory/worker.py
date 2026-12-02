@@ -1,4 +1,5 @@
-"""One long-running worker: draft procedures, build analysis apps and plots, and author tabular analyses over MCP."""
+"""One long-running worker: find sources for and draft procedures, build analysis apps and plots, and author
+tabular analyses over MCP."""
 
 import argparse
 import asyncio
@@ -7,7 +8,7 @@ from pathlib import Path
 import sys
 import time
 
-from . import source_drafter, tabular_worker
+from . import source_drafter, source_finder, sourcing, tabular_worker
 from .context import experiment_from_dict, lab_from_dict
 
 MAX_FAILURES = 3
@@ -56,21 +57,68 @@ async def _report_failure(session, reconnect, worker, order_id, token, error):
         _log(f"could not report the failure of {order_id}: {type(exc).__name__}: {exc}")
 
 
-async def draft_step(session, worker, reconnect=None):
-    """Claim one queued draft, author it and submit it; return "idle" (no job), "submitted" or "failed".
+async def _try_tier(session, reconnect, lease, objective, tier, **where):
+    """Search one tier, let the model pick from what it found and submit the picks; return the submit result.
 
-    A failure is reported to the server, never raised. A finished draft is delivered on fresh sessions from
-    `reconnect` (a callable returning an async context manager) if the connection dropped meanwhile.
+    Submitting no picks still records the attempt, so the server can move on to the next tier or to tier 4.
+    """
+    found = await _deliver(session, reconnect, "search_method_sources", {**lease, "tier": tier, **where})
+    picks = await asyncio.to_thread(source_finder.pick, objective, found["candidates"])
+    return await _deliver(session, reconnect, "submit_procedure_sources",
+                          {**lease, "tier": tier, "picks": picks[:sourcing.MAX_PICKS]})
+
+
+async def source_step(session, worker, job, reconnect=None):
+    """Find published method sources for a claimed sourcing job; return "sourced" or "failed".
+
+    The model writes queries, proposes web pages and picks candidates, each capped at three before it is sent;
+    the server searches, downloads, attaches the picks and decides the tier. The web (tier 3) is tried only
+    when the databases (tier 2) gave nothing and the server allows it. A failure is reported, never raised.
+    """
+    order_id, token, context = job["work_order_id"], job["token"], job["context"]
+    lease = {"worker": worker, "work_order_id": order_id, "token": token}
+    objective = context["objective"]
+    _log(f"finding sources for {order_id}")
+    try:
+        queries = await asyncio.to_thread(source_finder.write_queries, objective, context["instrument_labels"])
+        result = await _try_tier(session, reconnect, lease, objective, 2, queries=queries[:sourcing.MAX_QUERIES])
+        if result["stage"] == "sourcing" and context.get("web"):
+            urls = await asyncio.to_thread(source_finder.web_urls, objective)
+            result = await _try_tier(session, reconnect, lease, objective, 3, urls=urls[:sourcing.MAX_URLS])
+        if result["stage"] == "sourcing":
+            raise RuntimeError("Source finding ended without a source tier.")
+    except Exception as exc:
+        if isinstance(exc, tabular_worker.Refused):
+            error = str(exc).partition(": ")[2] or str(exc)
+        else:
+            error = str(exc) or type(exc).__name__
+        _log(f"{order_id} failed: {error}")
+        await _report_failure(session, reconnect, worker, order_id, token, error)
+        return "failed"
+    _log(f"sourced {order_id} (tier {result['source_tier']}, {result['attached']} attached)")
+    return "sourced"
+
+
+async def draft_step(session, worker, reconnect=None):
+    """Claim one queued draft and work on it; return "idle" (no job), "sourced", "submitted" or "failed".
+
+    A draft that is finding sources goes to `source_step`; any other is authored and submitted. A failure is
+    reported to the server, never raised. A finished draft is delivered on fresh sessions from `reconnect`
+    (a callable returning an async context manager) if the connection dropped meanwhile.
     """
     job = (await tabular_worker._call(session, "claim_procedure_draft", {"worker": worker}))["job"]
     if job is None:
         return "idle"
+    if job.get("stage") == "sourcing":
+        return await source_step(session, worker, job, reconnect)
     order_id, token = job["work_order_id"], job["token"]
     _log(f"drafting {order_id}")
     try:
         lab = lab_from_dict(job["lab"])
         experiment = experiment_from_dict(job["experiment"], allow_unassigned=True)
-        outcome = await asyncio.to_thread(source_drafter.author, lab, experiment, job["context"])
+        unsourced = job.get("source_tier") == source_drafter.UNSOURCED_TIER
+        draft = source_drafter.author_unsourced if unsourced else source_drafter.author
+        outcome = await asyncio.to_thread(draft, lab, experiment, job["context"])
     except Exception as exc:
         error = str(exc) or type(exc).__name__
         _log(f"{order_id} failed: {error}")
@@ -159,8 +207,8 @@ async def _signed_in(gate, ready):
 
 
 def _count(gate, outcome):
-    """Pause drafting after PAUSE_AFTER failed drafts in a row; a submitted draft starts the count again."""
-    if outcome == "submitted":
+    """Pause drafting after PAUSE_AFTER failed drafts in a row; a submitted or sourced draft restarts the count."""
+    if outcome in ("submitted", "sourced"):
         gate.failed_in_a_row = 0
     elif outcome == "failed":
         gate.failed_in_a_row += 1

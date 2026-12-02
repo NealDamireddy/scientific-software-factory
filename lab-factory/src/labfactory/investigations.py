@@ -168,6 +168,8 @@ def resources(store, project, *, include_history=False):
                     WHEN a.work_order_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM submissions WHERE work_order_id=o.id) AND COALESCE(
                         (SELECT attempts FROM procedure_author_failures f WHERE f.work_order_id=o.id), 0) >= ?
                         THEN 'failed'
+                    WHEN j.stage='sourcing' AND NOT EXISTS (SELECT 1 FROM submissions WHERE work_order_id=o.id)
+                        THEN 'finding_sources'
                     WHEN o.status='in_progress' AND (
                         SELECT json_extract(latest.artifact,'$.needs_input') FROM submissions latest
                         WHERE latest.work_order_id=o.id ORDER BY latest.number DESC LIMIT 1
@@ -180,7 +182,7 @@ def resources(store, project, *, include_history=False):
                         THEN 'queued'
                     END AS author_state,
                o.released_submission, s.artifact_digest,
-               a.work_order_id AS automatic, d.work_order_id AS next_order FROM work_orders o
+               a.work_order_id AS automatic, d.work_order_id AS next_order, j.source_tier AS source_tier FROM work_orders o
         LEFT JOIN automatic_procedures a ON a.work_order_id=o.id
         LEFT JOIN procedure_author_jobs j ON j.work_order_id=a.work_order_id
         LEFT JOIN procedure_drafts d ON d.previous_order=o.id
@@ -190,7 +192,8 @@ def resources(store, project, *, include_history=False):
         result.append(dict(kind="procedure", id=r["id"], title=r["objective"], status=r["status"],
                            author_state=r["author_state"], automatic=bool(r["automatic"]),
                            submission=r["released_submission"], digest=r["artifact_digest"],
-                           **({"next_order": r["next_order"]} if r["next_order"] else {})))
+                           **({"next_order": r["next_order"]} if r["next_order"] else {}),
+                           **({"source_tier": r["source_tier"]} if r["source_tier"] is not None else {})))
     for r in db.execute(f"""
         SELECT id,objective,status,artifact_digest,json_extract(contexts,'$[0].dataset.columns') AS columns,
                json_extract(contexts,'$[0].procedure.order_id') AS procedure_id,
@@ -249,14 +252,14 @@ def _terms(text):
 
 
 def _library_entries(store, lab_id, brief, objective, taken=frozenset()):
-    """Entries to pin: visible text for the matched catalog findings, then the lab's own contributed titles."""
+    """Entries to pin: visible text for the matched catalog findings, then the lab's own contributed or fetched titles."""
     try:
         ids = [row["id"] for row in ((brief or {}).get("reference_library") or {}).get("findings", [])]
         catalog = texts.visible(store, lab_id, ids)
         entries = [catalog[i] for i in ids if i in catalog]
         wanted = _terms(objective)
         ranked = sorted(((len(wanted & _terms(e["title"])), e) for e in texts.visible(store, lab_id).values()
-                         if e["source_id"].startswith("contributed-")), key=lambda p: (-p[0], p[1]["title"]))
+                         if e["source_id"].startswith(("contributed-", "fetched-"))), key=lambda p: (-p[0], p[1]["title"]))
         entries += [e for count, e in ranked if count >= 2][:3]
         chosen, size = [], 0
         for entry in entries:

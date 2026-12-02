@@ -11,7 +11,7 @@ import { formatBytes, replacesShared, scopeLabel, shareable, type LibraryEntry }
 export type Project = { id: string; title: string; lab_id?: string; lab_name?: string; hypothesis?: string };
 export type Resource = {
   id: string; title: string; kind: "app" | "procedure" | "data"; status?: string;
-  path?: string; automatic?: boolean; tabular?: boolean; reused?: boolean; submission?: number; author_state?: "queued" | "running" | null;
+  path?: string; automatic?: boolean; tabular?: boolean; reused?: boolean; submission?: number; author_state?: "queued" | "running" | null; source_tier?: number | null;
   briefing?: {
     skills: {id: string; name: string; version: string}[];
     references: {id: string; kind: string; title: string; url: string; locator: string; document_id?: string}[];
@@ -96,7 +96,7 @@ function ResourceItem({item, projectId, showByDefault = false, objective, experi
         <button className="project-resource-title" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {label}<ChevronRight className="project-chevron" size={16} aria-hidden/>
         </button>}
-      <small>{kindLabel[item.kind]}{item.status && " · " + workStatus(item.status)}{item.submission ? " · submission " + item.submission : ""}
+      <small>{kindLabel[item.kind]}{item.status && " · " + workStatus(item.status, item.source_tier)}{item.submission ? " · submission " + item.submission : ""}
         {item.reused === true ? " · reused" : item.reused === false ? " · requested" : ""}</small>
     </div>
     {!!usedIn?.length && <div className="project-used-in"><span>Used in</span>{usedIn.map(e =>
@@ -126,10 +126,11 @@ function ResourceItem({item, projectId, showByDefault = false, objective, experi
   </div>;
 }
 
-function workStatus(status: string) {
+function workStatus(status: string, sourceTier?: number | null) {
+  if (status === "in_review" && sourceTier === 4) return "Unsourced draft — needs sign-off";
   const labels: Record<string, string> = {
     open: "Queued", in_progress: "In progress", in_review: "Ready for review", ready: "Ready to use",
-    released: "Released", needs_input: "Needs your input", drafting: "Drafting", failed: "Failed",
+    released: "Released", needs_input: "Needs your input", drafting: "Drafting", failed: "Failed", finding_sources: "Finding sources",
   };
   return labels[status] || status.replaceAll("_", " ");
 }
@@ -148,7 +149,9 @@ function experimentStatus(experiment: Experiment) {
     case "in_progress":
       if (item.kind !== "procedure") return "A worker is building your analysis app.";
       return item.automatic ? (item.author_state === "running" ? "A worker is drafting your procedure." : "Your procedure is queued for drafting.") : "A worker is writing your procedure.";
-    case "in_review": return subject + (item.kind === "procedure" ? " draft" : "") + " is ready for review.";
+    case "finding_sources":
+      return item.author_state === "running" ? "A worker is looking for published methods for your procedure." : "Waiting for a worker to look for sources.";
+    case "in_review": return item.source_tier === 4 ? "Your procedure draft is unsourced and needs sign-off for each step." : subject + (item.kind === "procedure" ? " draft" : "") + " is ready for review.";
     case "released":
     case "ready": return subject + " is ready to use.";
     case "needs_input": return subject + " needs your input.";
@@ -314,7 +317,7 @@ function ExperimentRecord({experiment, projectTitle, inventory, open, onAddWork,
 }
 
 const inventoryPending = (inventory: Inventory) => inventory.experiments.some(e =>
-  e.resources.some(r => ["drafting", "open", "in_progress"].includes(r.status || "")));
+  e.resources.some(r => ["finding_sources", "drafting", "open", "in_progress"].includes(r.status || "")));
 
 export function ProjectInvestigations({ projectId, projectTitle, active, open, compose, onAddWork, onChange, simulatedExperiments }: RecordProps) {
   const {data, error, refresh} = useRead<Inventory>("research-projects?project=" + encodeURIComponent(projectId), inventoryPending);
